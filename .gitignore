@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+
+# PyInstaller 构建产物
+build/
+dist/
+*.spec
+
+# 本地示例文档、模板与图片素材
+samples/
+
+# 第三方二进制（体积超出 GitHub 单文件限制，需自行下载）
+pandoc/*.exe
+
+# 本地用户配置（含最近文件路径等个人信息）
+settings.json
+
+# 智能体工作目录
+.workbuddy/
+
+# 编辑器与系统文件
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+.DS_Store
