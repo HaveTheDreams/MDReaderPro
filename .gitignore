@@ -20,8 +20,9 @@ pandoc/*.exe
 # 本地用户配置（含最近文件路径等个人信息）
 settings.json
 
-# 智能体工作目录
+# 智能体工作目录与临时截图
 .workbuddy/
+.screenshots/
 
 # 编辑器与系统文件
 .vscode/

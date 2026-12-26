@@ -23,3 +23,26 @@
 - [x] T16 补全弹窗尺寸：实测 `QCompleter` 用 `cursorRect()` 宽度当弹窗宽度导致 `(550,240,1,71)`（1 px 宽、13 px 行高）。借鉴 Qt `setPopup()` 文档与社区自适应宽度方案，自定义 `CompletionPopup(QListView)` + `showEvent` 按内容计算宽高、固定 30 px 行高 delegate、最多 12 项、宽 360–760 px；`complete()` 传入宽矩形；QSS 补齐浅/深配色。实测 `760×160`、行高 30
 - [x] T17 补全内容可读性：新增 `CompletionModel`（key + 详情）与双列 delegate，右侧显示 BibTeX 标题或「交叉引用 · 图/表/公式/代码/章节」；`completion.details()` 解析 bib `title`（按 mtime 缓存）与内联文献；显式连接 popup 的 `activated` / `clicked` 并在编辑器 `keyPressEvent` 处理 `Enter`/`Tab`，实测鼠标点击、双击、Enter 三种确认方式均正确写入 `[@key` 且弹窗关闭
 - [x] T18 验证与交付：offscreen 全链路 GUI 冒烟（点击查找、Ctrl+F、F3、Esc、编辑模式查找、补全前缀过滤/激活/深色主题）、`py_compile`、重新打包 onedir exe
+
+## 第六轮：滚动联动 / Word 引用跳转 / 公式编号格式（已完成）
+- [x] T19 编辑区滚动联动预览：`verticalScrollBar().valueChanged` → 40 ms 单次定时器节流 → `window.scrollTo(0, ratio * (scrollHeight - innerHeight))`，按相对位置同步；仅在分栏编辑模式且页面就绪时生效。offscreen 实测编辑区滚动至 50% 时预览 `scrollY = 49241 / 98482 = 0.50`
+- [x] T20 Word 引用上标可点击跳转：导出追加 `-M link-citations=true`（citeproc 生成指向 `ref-*` 的内部链接，pandoc docx writer 同步写出 `w:bookmarkStart`）。样例导出实测 63 个 `w:anchor` 全部能匹配到书签；新增设置 `docx_citation_links`（默认开启）与「Word 导出」分组复选框，关闭后无 anchor
+- [x] T21 公式编号改为 `(5-1)`：内置 `crossref-zh.yaml` 的 `chapDelim` 由 `.` 改为 `-`（图 / 表同步为国标 `5-1`）；`settings.RENDER_REVISION` 纳入渲染指纹，避免复用旧缓存 HTML 仍显示 `(1.1)`。样例 HTML 实测编号 `(1-1)`…`(1-5)`
+- [x] T22 重新打包：`python build_exe.py`（PyInstaller 6.22.3 + PySide6 6.12.1）产出 `dist/MDReaderPro`（426 MB，保留用户 `settings.json`、裁剪 74 个无用 Qt 模块、UPX 压缩 13 个二进制）。打包后实测：`--export-docx` 导出的 Word 63 个引用 anchor 全部匹配书签、图编号 `1-1`…；GUI 6 秒内正常启动
+
+## 第七轮：MPE 式滚动联动 / Word 编号断行 / 引用悬停提示（已完成）
+- [x] T23 滚动联动改为 MPE 式按源码行锚定：渲染页注入 `mdreader-scroll-script`（`__mdreaderSetMap` / `__mdreaderScrollToLine` / `__mdreaderTopLine`），Python 侧把「标题 + `{#fig:}`/`{#tbl:}`/`{#eq:}`/`{#lst:}`」转成 `(源码行 → 元素 id)` 映射，标题按文档顺序与渲染大纲**位置对齐**（避免 `## 1.1 小节` / `## 2.1 小节` 同名归一化后锚错）。双向：编辑区滚动 50 ms 节流下发 `scrollToLine`；预览侧 120 ms 轮询 `__mdreaderTopLine()`（QtWebEngine 不保证派发 scroll 事件，故不用监听器），差值 >1.5 行时回写编辑器并加 180 ms 抑制回声。offscreen 实测：编辑区到第 25 行 → 预览顶行 25.0；预览滚到 4200px（顶行 4.02）→ 编辑器第 4 行
+- [x] T24 Word 公式编号断行修复：pandoc-crossref 的 tableEqns 把编号写成 OMML 数学且宽度仅 792 twips（约 1.4 cm），Word 会在连字符处折成 `(1-` / `2)`。导出后重写 docx：编号单元格改为普通文本运行 + `<w:noBreakHyphen/>`、`<w:noWrap/>`，编号列加宽到 1200 twips 并从公式列等量扣减。实测 2 个编号单元格全部重写、`noBreakHyphen/noWrap` 各 2 处、grid 6720/1200、document.xml 仍可解析
+- [x] T25 引用上标悬停提示：`html_hooks` 增加 `.mdreader-cite-tip` 样式与 mouseover/mouseout 逻辑，直接从 `#ref-<key>` 读取文献条目文本，定位在引用上标正下方（超出右边界时左移），多篇引用分段显示，滚动时自动隐藏。实测 hover 后提示内容为 `[1] Peck C J, … The Use of Autonomous Underwater Vehicles`，mouseout 即移除
+- [x] T26 重打包并回归：`build_exe.py` 重新产出 `dist/MDReaderPro`（426 MB，裁剪 74 个 Qt 模块 + UPX 13 个二进制，保留 `settings.json`）；README/TASK 同步，`RENDER_REVISION` 升到 3 使旧缓存 HTML 重新注入新脚本。打包后实测：`--export-docx` 生成的 docx 含 2 处 `noBreakHyphen`/`noWrap` 且编号列 1200 twips；GUI 渲染出的 HTML 含滚动脚本、悬停提示样式与 `(1-1)`/`(1-2)` 编号
+
+## 第八轮：删除预览目录 / 公式排版对齐论文模板（已完成）
+- [x] T27 移除阅读视图顶部目录：`_html_output_args` 去掉 `--toc` / `--toc-depth=3`（Word 目录仍由设置里的 `docx_toc` 控制）。实测渲染页 `#TOC` 数量为 0，左侧大纲与标题锚点不受影响
+- [x] T28 公式位置对齐 `samples/李令麒论文定稿20250604.docx`：该论文为「公式居中于正文宽度 + 编号右对齐到右边距」的单段落排版（编号为 OMML 内 `#` 制表）。HTML 侧把 crossref 的 90%/10% 两列表格压平（`display:block` + 编号 `position:absolute;right:0`），真实窗口实测公式中心 268 与内容区中心 (28+508)/2=268 重合、编号右边缘 508 与内容右边缘一致；Word 侧导出后把 equation 表格改写为 `居中制表位(4153) + 右对齐制表位(8306)` 的单段落（公式 `<m:oMath>` 内联、编号 `(1-1)` 用 `<w:noBreakHyphen/>`），实测 2 个公式全部转换、`<w:tbl>` 归零、document.xml 可解析
+
+## 第九轮：引用上标宋体 / 公式三列表格（已完成）
+- [x] T29 Word 引用数字上标改宋体：`_fontify_citation_superscripts` 对含 `vertAlign=superscript` 且文本为数字/括号的 run 写入 `<w:rFonts ascii/hAnsi/eastAsia/cs="宋体"/>`（已有 rFonts 直接替换、有 rStyle 时插在其后，保持 OOXML 子元素顺序）。实测样例 3 个上标 run 全部为宋体；HTML 同步加 `.citation sup{font-family:SimSun}` 规则
+- [x] T30 公式改为 `杨政玉 论文定稿20250604.docx` 的三列表格：解析参考文档确认其为「2765/2765/2765 三等分无边框表格 + 左列空 + 中列公式居中 + 右列编号右对齐 + 所有 run 显式 `sz=24`」。导出后把 crossref 表格改写为 12%/76%/12% 三列无边框表格（`tblBorders` 全 none、`tblLayout fixed`），并对公式内每个 `<m:r>` 注入 `Cambria Math + sz/szCs=24`，使同一公式字母等大；编号 `(1-1)` 保留非断连字符。实测 grid `996/6314/996`、左列无文本、中列 `jc=center`、右列 `jc=right`、6 个 math run 全部 24
+
+## 第十轮：编辑区软换行（已完成）
+- [x] T31 编辑器按窗口宽度自动换行：`CodeEditor` 开启 `LineWrapMode.WidgetWidth` + `WrapAtWordBoundaryOrAnywhere`（VS Code 式，长段落折行、无横向滚动）。连带修正滚动联动：只读方向改用 `cursorForPosition(QPoint(0,0)).blockNumber()` 取“首行可见源码行”；回写方向因软换行后滚动条按折行计数、`blockBoundingGeometry` 受惰性排版影响不可靠，改为 `QTextCursor + centerCursor()` 强制排版后做最多 6 次反馈校正（`bar.value() += target - 当前首行`），并用 `QSignalBlocker` 保证临时移动光标不触发 `cursorPositionChanged`（结束后恢复原光标）。实测长段落块高 108px（6 行折行）：`_scroll_editor_to_line(30)` → 首行 30、预览顶行 30.0003；预览滚到 3600px（顶行 8.1）→ 编辑器首行 8

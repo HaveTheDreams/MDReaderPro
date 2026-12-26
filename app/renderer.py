@@ -10,6 +10,7 @@ import os
 import re
 import subprocess
 import tempfile
+import zipfile
 
 from . import html_hooks, paths, settings as app_settings
 
@@ -153,11 +154,10 @@ def _base_args(md_path, settings=None):
 def _html_output_args(out_html):
     # CSS is inlined and relative image URLs are resolved in html_hooks.apply,
     # so --embed-resources is unnecessary (it inflated HTML to several MB).
+    # No --toc: the outline dock and the heading anchors already cover navigation.
     return [
         "-o", out_html,
         "--standalone",
-        "--toc",
-        "--toc-depth=3",
         "--math-method=mathml",
     ]
 
@@ -217,6 +217,177 @@ def render_text(text, source_path, settings=None):
     return out_html, None
 
 
+_TC_BLOCK_RE = re.compile(r"<w:tc>.*?</w:tc>", re.S)
+_TBL_BLOCK_RE = re.compile(r"<w:tbl>.*?</w:tbl>", re.S)
+_CELL_TEXT_RE = re.compile(r"<(?:w|m):t(?:\s[^>]*)?>([^<]*)</(?:w|m):t>")
+_EQ_NUMBER_RE = re.compile(r"^([（(])\s*(\d+)\s*[-\u2212\u2010\u2013\u2014\uff0d]\s*(\d+)\s*([）)])$")
+_PG_SZ_RE = re.compile(r'<w:pgSz[^>]*w:w="(\d+)"')
+_PG_MAR_RE = re.compile(r'<w:pgMar[^>]*w:left="(\d+)"[^>]*w:right="(\d+)"')
+_MATH_RUN_RE = re.compile(r"<m:r>.*?</m:r>", re.S)
+_WORD_RUN_RE = re.compile(r"<w:r\b[^>]*>.*?</w:r>", re.S)
+# 12 pt, the body/math size used by the reference theses; explicit on every run
+# so all letters of a formula share one size instead of inheriting mixed styles.
+_EQ_FONT_SIZE = 24
+_MATH_FONTS = ('<w:rFonts w:ascii="Cambria Math" w:eastAsia="宋体" '
+               'w:hAnsi="Cambria Math" w:cs="Times New Roman" />')
+_NUMBER_FONTS = ('<w:rFonts w:ascii="Times New Roman" w:eastAsia="宋体" '
+                 'w:hAnsi="Times New Roman" w:cs="Times New Roman" />')
+_CITATION_FONTS = ('<w:rFonts w:ascii="宋体" w:eastAsia="宋体" '
+                   'w:hAnsi="宋体" w:cs="宋体" />')
+_CITATION_TEXT_RE = re.compile(r"^[\d\s\[\]()（）〔〕、,，\-–—.]+$")
+_EQ_NONE_BORDERS = (
+    "<w:tblBorders>"
+    '<w:top w:val="none" w:sz="0" w:space="0" w:color="auto" />'
+    '<w:left w:val="none" w:sz="0" w:space="0" w:color="auto" />'
+    '<w:bottom w:val="none" w:sz="0" w:space="0" w:color="auto" />'
+    '<w:right w:val="none" w:sz="0" w:space="0" w:color="auto" />'
+    '<w:insideH w:val="none" w:sz="0" w:space="0" w:color="auto" />'
+    '<w:insideV w:val="none" w:sz="0" w:space="0" w:color="auto" />'
+    "</w:tblBorders>"
+)
+
+
+def _cell_text(block):
+    return "".join(_CELL_TEXT_RE.findall(block))
+
+
+def _text_width(xml):
+    """Width of the section text column in twips."""
+    width, left, right = 11906, 1800, 1800
+    section = re.search(r"<w:sectPr.*?</w:sectPr>", xml, re.S)
+    if section:
+        match = _PG_SZ_RE.search(section.group(0))
+        if match:
+            width = int(match.group(1))
+        match = _PG_MAR_RE.search(section.group(0))
+        if match:
+            left, right = int(match.group(1)), int(match.group(2))
+    return max(4000, width - left - right)
+
+
+def _uniform_math_runs(math_xml):
+    """Give every OMML run the same explicit font and size."""
+    def fix(match):
+        run = match.group(0)
+        size = '<w:sz w:val="%d" /><w:szCs w:val="%d" />' % (_EQ_FONT_SIZE, _EQ_FONT_SIZE)
+        if "<w:rPr>" in run:
+            inner = run.split("<w:rPr>", 1)[1].split("</w:rPr>", 1)[0]
+            if "<w:sz " in inner:
+                return run
+            fonts = "" if "<w:rFonts" in inner else _MATH_FONTS
+            return run.replace("<w:rPr>", "<w:rPr>" + fonts + size, 1)
+        if "<m:rPr>" in run:
+            position = run.find("</m:rPr>") + len("</m:rPr>")
+            return run[:position] + "<w:rPr>" + _MATH_FONTS + size + "</w:rPr>" + run[position:]
+        return run.replace("<m:r>", "<m:r><w:rPr>" + _MATH_FONTS + size + "</w:rPr>", 1)
+
+    return _MATH_RUN_RE.sub(fix, math_xml)
+
+
+def _equation_table(equation_xml, first, second, open_paren, close_paren, xml):
+    """Borderless three-column table: empty | centred formula | right-aligned number.
+
+    Mirrors the layout used by the reference thesis templates so the formula is
+    centred on the text column while the number stays at the right margin.
+    """
+    total = _text_width(xml)
+    side = max(600, int(total * 0.12))
+    middle = total - 2 * side
+    size = '<w:sz w:val="%d" /><w:szCs w:val="%d" />' % (_EQ_FONT_SIZE, _EQ_FONT_SIZE)
+    run_props = "<w:rPr>%s</w:rPr>" % size
+    number_run = (
+        '<w:r><w:rPr>%s%s</w:rPr>'
+        '<w:t xml:space="preserve">%s%s</w:t><w:noBreakHyphen />'
+        '<w:t xml:space="preserve">%s%s</w:t></w:r>'
+        % (_NUMBER_FONTS, size, open_paren, first, second, close_paren)
+    )
+    grid = "".join('<w:gridCol w:w="%d" />' % width for width in (side, middle, side))
+    return (
+        '<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto" />' + _EQ_NONE_BORDERS +
+        '<w:tblLayout w:type="fixed" /></w:tblPr><w:tblGrid>' + grid +
+        "</w:tblGrid><w:tr>"
+        # 左列留空
+        '<w:tc><w:tcPr><w:tcW w:w="%d" w:type="dxa" /></w:tcPr>'
+        "<w:p><w:pPr>%s</w:pPr></w:p></w:tc>"
+        # 中列公式居中
+        '<w:tc><w:tcPr><w:tcW w:w="%d" w:type="dxa" /></w:tcPr>'
+        '<w:p><w:pPr><w:jc w:val="center" />%s</w:pPr>%s</w:p></w:tc>'
+        # 右列编号右对齐
+        '<w:tc><w:tcPr><w:tcW w:w="%d" w:type="dxa" /></w:tcPr>'
+        '<w:p><w:pPr><w:jc w:val="right" />%s</w:pPr>%s</w:p></w:tc>'
+        "</w:tr></w:tbl>"
+    ) % (side, run_props, middle, run_props,
+         _uniform_math_runs(equation_xml), side, run_props, number_run)
+
+
+def _rewrite_equation_tables(xml):
+    """Turn crossref tableEqns tables into the three-column thesis layout."""
+    replaced = [0]
+
+    def fix_table(match):
+        table = match.group(0)
+        cells = _TC_BLOCK_RE.findall(table)
+        if len(cells) != 2:
+            return table
+        equation = re.search(r"<m:oMath>.*?</m:oMath>", cells[0], re.S)
+        number = _EQ_NUMBER_RE.match(_cell_text(cells[1]).strip())
+        if not equation or not number:
+            return table
+        replaced[0] += 1
+        return _equation_table(
+            equation.group(0), number.group(2), number.group(3),
+            number.group(1), number.group(4), xml,
+        )
+
+    return _TBL_BLOCK_RE.sub(fix_table, xml), replaced[0]
+
+
+def _fontify_citation_superscripts(xml):
+    """Render citation superscript numbers in 宋体 (Chinese body font)."""
+    changed = [0]
+
+    def fix(match):
+        run = match.group(0)
+        if "superscript" not in run:
+            return run
+        text = "".join(re.findall(r"<w:t[^>]*>([^<]*)</w:t>", run))
+        if not text.strip() or not _CITATION_TEXT_RE.match(text.strip()):
+            return run
+        changed[0] += 1
+        if "<w:rFonts" in run:
+            return re.sub(r"<w:rFonts[^>]*/>", _CITATION_FONTS, run, count=1)
+        if "<w:rStyle" in run:
+            return re.sub(r"(<w:rStyle[^>]*/>)", r"\1" + _CITATION_FONTS, run, count=1)
+        if "<w:rPr>" in run:
+            return run.replace("<w:rPr>", "<w:rPr>" + _CITATION_FONTS, 1)
+        return re.sub(r"(<w:r\b[^>]*>)", r"\1<w:rPr>" + _CITATION_FONTS + "</w:rPr>",
+                      run, count=1)
+
+    return _WORD_RUN_RE.sub(fix, xml), changed[0]
+
+
+def _fix_docx_layout(docx_path):
+    """Post-process a .docx: thesis-style equations and 宋体 citation numbers."""
+    try:
+        with zipfile.ZipFile(docx_path) as archive:
+            names = archive.namelist()
+            entries = {name: archive.read(name) for name in names}
+        xml = entries["word/document.xml"].decode("utf-8")
+    except (OSError, KeyError, zipfile.BadZipFile):
+        return False
+    fixed, equations = _rewrite_equation_tables(xml)
+    fixed, citations = _fontify_citation_superscripts(fixed)
+    if not equations and not citations:
+        return False
+    entries["word/document.xml"] = fixed.encode("utf-8")
+    tmp_path = docx_path + ".tmp"
+    with zipfile.ZipFile(tmp_path, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name in names:
+            archive.writestr(name, entries[name])
+    os.replace(tmp_path, docx_path)
+    return True
+
+
 def export_docx(md_path, output_path=None, settings=None):
     """Export a Markdown file to Word (.docx) with crossref and citations.
 
@@ -243,11 +414,16 @@ def export_docx(md_path, output_path=None, settings=None):
         cmd += ["--toc", "--toc-depth=3"]
     if settings.get("docx_number_sections"):
         cmd.append("--number-sections")
+    if settings.get("docx_citation_links", True):
+        # citeproc turns citation numbers into internal links to the matching
+        # bibliography entry (Word hyperlinks with bookmarks added by pandoc).
+        cmd += ["-M", "link-citations=true"]
 
     cmd += ["-o", output_path]
     result = _run(cmd, md_dir)
     if result.returncode != 0:
         return None, "Pandoc 导出 Word 失败:\n" + (result.stderr.strip() or "未知错误")
+    _fix_docx_layout(output_path)
     return output_path, None
 
 

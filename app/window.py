@@ -2,18 +2,21 @@
 import base64
 import json
 import os
+import re
 
 from PySide6.QtCore import (
     QEvent,
     QObject,
+    QPoint,
     QRunnable,
+    QSignalBlocker,
     Qt,
     QThreadPool,
     QTimer,
     QUrl,
     Signal,
 )
-from PySide6.QtGui import QAction, QDesktopServices, QKeySequence
+from PySide6.QtGui import QAction, QDesktopServices, QKeySequence, QTextCursor
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
@@ -40,6 +43,10 @@ from .outline import OutlineDock
 MD_EXTENSIONS = (".md", ".markdown", ".mdown")
 LIVE_RENDER_DELAY_MS = 500
 MAX_RECENT = 10
+# Editor -> preview sync is throttled to one JS scroll per tick; the reverse
+# direction polls the preview scroll state so it stays event-free on the JS side.
+SCROLL_SYNC_INTERVAL_MS = 50
+PREVIEW_POLL_INTERVAL_MS = 120
 
 
 class _TaskSignals(QObject):
@@ -74,6 +81,28 @@ class _RenderTask(QRunnable):
         except Exception as exc:  # pragma: no cover - defensive
             err = str(exc)
         self.signals.done.emit(self.token, err, result)
+
+
+_HEADING_LINE_RE = re.compile(r"^ {0,3}#{1,6}\s+\S")
+
+
+def source_heading_lines(text):
+    """0-based source lines of ATX headings, skipping fenced code blocks.
+
+    Headings are matched positionally against the rendered outline, which is
+    how scroll anchors avoid ambiguity when several headings share a title
+    (e.g. "## 1.1 小节" / "## 2.1 小节" both normalise to "小节").
+    """
+    lines = []
+    fence = False
+    for index, line in enumerate(text.splitlines()):
+        stripped = line.lstrip()
+        if stripped.startswith("```") or stripped.startswith("~~~"):
+            fence = not fence
+            continue
+        if not fence and _HEADING_LINE_RE.match(line):
+            lines.append(index)
+    return lines
 
 
 def welcome_html(dark=False):
@@ -124,6 +153,8 @@ class MainWindow(QMainWindow):
         self._syncing_outline = False
         self._last_find_text = ""
         self._find_seq = 0
+        self._last_sync_line = -1.0
+        self._suppress_editor_sync = False
 
         self.setWindowTitle("MD Reader Pro")
         self.setAcceptDrops(True)
@@ -153,6 +184,21 @@ class MainWindow(QMainWindow):
         self.editor_panel.editor.save_requested.connect(self.save_editor)
         self.editor_panel.editor.textChanged.connect(self._on_editor_changed)
         self.editor_panel.editor.cursor_heading_changed.connect(self._on_editor_heading)
+
+        # Split-mode scroll sync: scrolling the editor scrolls the preview to the
+        # same relative position. Throttled because dragging the scrollbar emits
+        # valueChanged far more often than the web view can usefully scroll.
+        self._preview_sync_timer = QTimer(self)
+        self._preview_sync_timer.setSingleShot(True)
+        self._preview_sync_timer.setInterval(SCROLL_SYNC_INTERVAL_MS)
+        self._preview_sync_timer.timeout.connect(self._sync_preview_scroll)
+        self.editor_panel.editor.verticalScrollBar().valueChanged.connect(self._queue_preview_sync)
+
+        # Reverse direction: poll the preview scroll state (line number) so
+        # scrolling the rendered page also moves the editor.
+        self._preview_poll_timer = QTimer(self)
+        self._preview_poll_timer.setInterval(PREVIEW_POLL_INTERVAL_MS)
+        self._preview_poll_timer.timeout.connect(self._poll_preview_scroll)
 
         self.splitter = QSplitter(Qt.Orientation.Horizontal, self)
         self.splitter.addWidget(self.editor_panel)
@@ -540,6 +586,8 @@ class MainWindow(QMainWindow):
             self.edit_action.setChecked(False)
             self.save_action.setEnabled(False)
             self.live_timer.stop()
+            self._preview_sync_timer.stop()
+            self._preview_poll_timer.stop()
             self.editor_panel.hide()
             self._status("已退出编辑模式")
             if self.current_file:
@@ -559,6 +607,8 @@ class MainWindow(QMainWindow):
         self.edit_action.setChecked(True)
         self.editor_panel.show()
         self.splitter.setSizes([int(self.width() * 0.42), int(self.width() * 0.58)])
+        self._refresh_scroll_map()
+        self._preview_poll_timer.start()
         self._status("编辑模式 — 修改后自动实时渲染，Ctrl+S 保存，输入 @ 补全")
 
     def _insert_snippet(self, kind):
@@ -572,6 +622,7 @@ class MainWindow(QMainWindow):
         self._apply_zoom()
         if not ok:
             return
+        self._refresh_scroll_map()
         if self._pending_heading:
             heading, self._pending_heading = self._pending_heading, None
             self._jump_to_heading(heading)
@@ -583,6 +634,11 @@ class MainWindow(QMainWindow):
         # retry once the document is ready.
         if self.find_bar.isVisible() and self._last_find_text and not self._edit_mode:
             self._do_find(self._last_find_text, self.find_bar.case_box.isChecked(), False)
+        # While editing, the editor is the source of truth: realign the freshly
+        # loaded preview with the current editor line instead of leaving it at
+        # whatever offset the page happened to restore.
+        if self._edit_mode:
+            self._sync_preview_scroll()
 
     def _jump_to_heading(self, heading):
         if not heading:
@@ -627,6 +683,120 @@ class MainWindow(QMainWindow):
                 self.outline.select_by_heading(heading)
                 self._syncing_outline = False
                 return
+
+    def _queue_preview_sync(self, *_args):
+        """Schedule a preview scroll after the editor scrollbar moved."""
+        if self._suppress_editor_sync or not self._edit_mode or not self._page_ready:
+            return
+        self._preview_sync_timer.start()
+
+    def _refresh_scroll_map(self):
+        """Publish source-line -> element-id anchors used by the preview sync.
+
+        Headings and pandoc-crossref labels (fig / tbl / eq / lst) give enough
+        anchors to align long documents, mirroring Markdown Preview Enhanced.
+        """
+        if not self._page_ready or not self.current_file:
+            return
+        if self._edit_mode:
+            text = self.editor_panel.get_text()
+        else:
+            try:
+                with open(self.current_file, "r", encoding="utf-8", errors="replace") as f:
+                    text = f.read()
+            except OSError:
+                return
+        anchors = []
+        for heading, line in zip(self._headings, source_heading_lines(text)):
+            anchor_id = heading.get("id") or ""
+            if anchor_id:
+                anchors.append({"line": line, "id": anchor_id})
+        for match in re.finditer(r"\{#((?:fig|tbl|eq|lst):[^}\s]+)\}", text):
+            anchors.append({
+                "line": text.count("\n", 0, match.start()),
+                "id": match.group(1),
+            })
+        anchors.sort(key=lambda item: item["line"])
+        payload = {"lines": text.count("\n") + 1, "anchors": anchors}
+        self.view.page().runJavaScript(
+            "window.__mdreaderSetMap && window.__mdreaderSetMap(%s);"
+            % json.dumps(payload, ensure_ascii=False)
+        )
+        self._last_sync_line = -1.0
+
+    def _editor_top_line(self):
+        """Source line of the first visible editor row (works with soft wrap)."""
+        editor = self.editor_panel.editor
+        return editor.cursorForPosition(QPoint(0, 0)).blockNumber()
+
+    def _scroll_editor_to_line(self, line):
+        """Scroll the editor so the given source line sits at the viewport top.
+
+        With soft wrap the scrollbar counts wrapped rows and QPlainTextEdit lays
+        text out lazily, so block geometry can't be converted to a scrollbar
+        value. centreCursor() forces the layout, then a few feedback steps align
+        the requested line exactly at the top.
+        """
+        editor = self.editor_panel.editor
+        target = max(0, int(line))
+        block = editor.document().findBlockByNumber(target)
+        if not block.isValid():
+            return
+        saved = editor.textCursor()
+        blocker = QSignalBlocker(editor)
+        editor.setTextCursor(QTextCursor(block))
+        editor.centerCursor()
+        editor.setTextCursor(saved)
+        del blocker
+        bar = editor.verticalScrollBar()
+        for _ in range(6):
+            current = self._editor_top_line()
+            if current == target:
+                break
+            value = bar.value()
+            step = target - current
+            bar.setValue(max(bar.minimum(), min(bar.maximum(), value + step)))
+            if bar.value() == value:
+                break
+
+    def _sync_preview_scroll(self):
+        """Scroll the preview to the element matching the editor's top line."""
+        if self._suppress_editor_sync or not self._edit_mode or not self._page_ready:
+            return
+        line = self._editor_top_line()
+        self._last_sync_line = float(line)
+        self.view.page().runJavaScript(
+            "window.__mdreaderScrollToLine && window.__mdreaderScrollToLine(%d);" % line
+        )
+
+    def _poll_preview_scroll(self):
+        """Bring the editor to the line the user scrolled the preview to."""
+        if not self._edit_mode or not self._page_ready:
+            return
+
+        def _apply(line):
+            if self._suppress_editor_sync or line is None:
+                return
+            try:
+                line = float(line)
+            except (TypeError, ValueError):
+                return
+            if abs(line - self._last_sync_line) <= 1.5:
+                return
+            if abs(self._editor_top_line() - line) <= 1:
+                return
+            self._suppress_editor_sync = True
+            self._scroll_editor_to_line(line)
+            self._last_sync_line = float(int(round(line)))
+            QTimer.singleShot(180, self._release_editor_sync)
+
+        self.view.page().runJavaScript(
+            "window.__mdreaderTopLine ? window.__mdreaderTopLine() : null",
+            _apply,
+        )
+
+    def _release_editor_sync(self):
+        self._suppress_editor_sync = False
 
     def toggle_outline(self):
         self.outline.setVisible(not self.outline.isVisible())

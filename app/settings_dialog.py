@@ -169,9 +169,11 @@ class SettingsDialog(QDialog):
         self.ref_doc_row = _PathRow(content, "留空则使用 pandoc 默认样式", "Word 模板 (*.docx);;所有文件 (*)")
         self.docx_toc = QCheckBox("导出时插入目录 (--toc)", content)
         self.docx_number_sections = QCheckBox("自动章节编号 (--number-sections)", content)
+        self.docx_citation_links = QCheckBox("引用上标可点击跳转到参考文献 (link-citations)", content)
         docx_form.addRow("Word 模板:", self.ref_doc_row)
         docx_form.addRow(self.docx_toc)
         docx_form.addRow(self.docx_number_sections)
+        docx_form.addRow(self.docx_citation_links)
         form_root.addWidget(docx_box)
 
         hint = QLabel(
@@ -246,6 +248,7 @@ class SettingsDialog(QDialog):
         self.ref_doc_row.set_value(values.get("docx_reference_doc", ""))
         self.docx_toc.setChecked(bool(values.get("docx_toc", False)))
         self.docx_number_sections.setChecked(bool(values.get("docx_number_sections", False)))
+        self.docx_citation_links.setChecked(bool(values.get("docx_citation_links", True)))
 
     def _reset_defaults(self):
         self._load(app_settings.DEFAULTS)
@@ -268,6 +271,7 @@ class SettingsDialog(QDialog):
             "docx_reference_doc": self.ref_doc_row.value(),
             "docx_toc": self.docx_toc.isChecked(),
             "docx_number_sections": self.docx_number_sections.isChecked(),
+            "docx_citation_links": self.docx_citation_links.isChecked(),
             "theme": self.theme.currentData(),
             "zoom": self.zoom.value(),
             "recent_files": self._values.get("recent_files", []),

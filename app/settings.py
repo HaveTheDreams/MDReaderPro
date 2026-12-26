@@ -34,6 +34,7 @@ DEFAULTS = {
     "docx_reference_doc": "",
     "docx_toc": False,
     "docx_number_sections": False,
+    "docx_citation_links": True,
     "theme": THEME_LIGHT,
     "zoom": 100,
     "recent_files": [],
@@ -129,6 +130,11 @@ def resolve_bib_paths(settings):
     return result
 
 
+# Bump when built-in rendering defaults change (e.g. assets/crossref-zh.yaml)
+# so HTML cached by a previous build is not reused.
+RENDER_REVISION = 5
+
+
 def render_fingerprint(settings):
     """Hash keys that influence HTML rendering (for the render cache)."""
     settings = settings or {}
@@ -138,7 +144,10 @@ def render_fingerprint(settings):
         "equation_right_align", "crossref_subfig_grid", "bib_paths",
         "csl_mode", "csl_path", "citation_jump_enabled", "theme",
     )
-    blob = json.dumps({k: settings.get(k) for k in keys}, ensure_ascii=False, sort_keys=True)
+    blob = json.dumps(
+        {"revision": RENDER_REVISION, **{k: settings.get(k) for k in keys}},
+        ensure_ascii=False, sort_keys=True,
+    )
     return hashlib.sha1(blob.encode("utf-8")).hexdigest()[:12]
 
 

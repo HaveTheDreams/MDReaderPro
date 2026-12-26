@@ -17,6 +17,7 @@ from PySide6.QtGui import (
     QKeySequence,
     QTextCharFormat,
     QTextCursor,
+    QTextOption,
 )
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -248,7 +249,10 @@ class MarkdownEditor(QPlainTextEdit):
         self._highlight_timer.setSingleShot(True)
         self._highlight_timer.timeout.connect(self._clear_line_highlight)
         self.setTabStopDistance(24)
-        self.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+        # Soft wrap like VS Code: long lines wrap at the editor width instead of
+        # scrolling horizontally.
+        self.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
+        self.setWordWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
 
         self._completion_model = CompletionModel(self)
         self.completer = QCompleter(self._completion_model, self)

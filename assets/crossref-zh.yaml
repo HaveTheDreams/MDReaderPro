@@ -9,7 +9,7 @@ lofTitle: "# 图目录"
 lotTitle: "# 表目录"
 chapters: true
 chaptersDepth: 1
-chapDelim: "."
+chapDelim: "-"
 autoEqnLabels: true
 tableEqns: true
 subfigGrid: true

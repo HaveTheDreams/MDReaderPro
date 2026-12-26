@@ -166,25 +166,42 @@ blockquote {
 .math.display { display: block; text-align: center; margin: 1.2em 0; overflow-x: auto; }
 math { color: var(--md-text); font-size: 1.05em; }
 math[display="block"] { display: block; text-align: center; margin: 1.2em 0; overflow-x: auto; }
-/* Equation tables produced by pandoc-crossref tableEqns: math centered, number right-aligned */
+/* Equation tables produced by pandoc-crossref tableEqns: the formula is centered
+   on the full text width and the number sits at the right margin (same layout as
+   Chinese thesis templates). The table is flattened so the number can be pinned. */
 table.mdreader-eqn-table {
+  display: block !important;
+  position: relative;
   border: none !important;
   background: transparent !important;
   width: 100% !important;
   margin: 1.1em 0 !important;
-  table-layout: fixed;
 }
-table.mdreader-eqn-table tr, table.mdreader-eqn-table td {
+table.mdreader-eqn-table colgroup { display: none; }
+table.mdreader-eqn-table tbody, table.mdreader-eqn-table tr { display: block; }
+table.mdreader-eqn-table td {
+  display: block;
   border: none !important;
   background: transparent !important;
-  padding: 0 4px !important;
+  padding: 0 !important;
+  width: auto !important;
 }
 table.mdreader-eqn-table td:first-child { text-align: center !important; }
-table.mdreader-eqn-table td:last-child { text-align: right !important; white-space: nowrap; }
+table.mdreader-eqn-table td:last-child {
+  position: absolute;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: auto !important;
+  white-space: nowrap;
+  text-align: right !important;
+}
 table.mdreader-eqn-table math[display="block"] { margin: 0; }
 sub, sup { font-size: .78em; }
 sup { vertical-align: super; line-height: 0; }
 .citation { font-weight: 500; }
+/* 参考文献数字上标统一用宋体（与论文模板一致） */
+.citation sup, .citation a { font-family: "SimSun", "宋体", "Songti SC", serif; }
 span.citation[data-cites] {
   cursor: pointer;
   color: var(--md-accent);
