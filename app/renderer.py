@@ -366,6 +366,185 @@ def _fontify_citation_superscripts(xml):
     return _WORD_RUN_RE.sub(fix, xml), changed[0]
 
 
+_BODY_TOKEN_RE = re.compile(
+    r"<w:p\b[^>]*>.*?</w:p>"
+    r"|<w:tbl\b[^>]*>.*?</w:tbl>"
+    r"|<w:sectPr\b.*?</w:sectPr>"
+    r"|<w:bookmarkStart\b[^>]*/>"
+    r"|<w:bookmarkEnd\b[^>]*/>"
+    r"|\s+",
+    re.S,
+)
+_BM_START_RE = re.compile(r'<w:bookmarkStart\b[^>]*\bw:id="(\d+)"[^>]*/>')
+_BM_END_RE = re.compile(r'<w:bookmarkEnd\b[^>]*\bw:id="(\d+)"[^>]*/>')
+_PSTYLE_RE = re.compile(r'<w:pStyle w:val="([^"]+)"\s*/>')
+_FIGURE_STYLE = "CaptionedFigure"
+_CAPTION_STYLE = "ImageCaption"
+
+
+def _body_tokens(body_xml):
+    tokens = []
+    pos = 0
+    for match in _BODY_TOKEN_RE.finditer(body_xml):
+        if match.start() > pos:
+            tokens.append(("other", body_xml[pos:match.start()]))
+        raw = match.group(0)
+        if not raw.strip():
+            kind = "ws"
+        elif raw.startswith("<w:p"):
+            kind = "p"
+        elif raw.startswith("<w:tbl"):
+            kind = "tbl"
+        elif raw.startswith("<w:sectPr"):
+            kind = "sect"
+        elif raw.startswith("<w:bookmarkStart"):
+            kind = "bmStart"
+        else:
+            kind = "bmEnd"
+        tokens.append((kind, raw))
+        pos = match.end()
+    if pos < len(body_xml):
+        tokens.append(("other", body_xml[pos:]))
+    return tokens
+
+
+def _figure_unit(tokens, index):
+    """Parse one stand-alone figure (drawing paragraph + caption) at tokens[index]."""
+    count = len(tokens)
+    cursor = index
+    leading = []
+    while cursor < count and tokens[cursor][0] == "bmStart":
+        raw = tokens[cursor][1]
+        match = _BM_START_RE.match(raw)
+        leading.append((raw, match.group(1) if match else ""))
+        cursor += 1
+        while cursor < count and tokens[cursor][0] == "ws":
+            cursor += 1
+    if cursor >= count or tokens[cursor][0] != "p":
+        return None
+    figure_para = tokens[cursor][1]
+    style = _PSTYLE_RE.search(figure_para)
+    if not style or style.group(1) != _FIGURE_STYLE or "<w:drawing" not in figure_para:
+        return None
+    cursor += 1
+    while cursor < count and tokens[cursor][0] == "ws":
+        cursor += 1
+    if cursor >= count or tokens[cursor][0] != "p":
+        return None
+    caption_para = tokens[cursor][1]
+    style = _PSTYLE_RE.search(caption_para)
+    if not style or style.group(1) != _CAPTION_STYLE:
+        return None
+    cursor += 1
+    trailing = []
+    while cursor < count:
+        if tokens[cursor][0] == "ws":
+            cursor += 1
+            continue
+        if tokens[cursor][0] == "bmEnd":
+            raw = tokens[cursor][1]
+            match = _BM_END_RE.match(raw)
+            trailing.append((raw, match.group(1) if match else ""))
+            cursor += 1
+            continue
+        break
+    return {
+        "start": index,
+        "end": cursor,
+        "figure": figure_para,
+        "caption": caption_para,
+        "leading": leading,
+        "trailing": trailing,
+    }
+
+
+def _pair_bookmarks(unit):
+    """Split bookmark wrappers into per-figure pairs and row-level (outer) ones."""
+    end_ids = {bm_id for _, bm_id in unit["trailing"]}
+    start_ids = {bm_id for _, bm_id in unit["leading"]}
+    paired_starts = [raw for raw, bm_id in unit["leading"] if bm_id in end_ids]
+    outer_starts = [raw for raw, bm_id in unit["leading"] if bm_id not in end_ids]
+    paired_ends = [raw for raw, bm_id in unit["trailing"] if bm_id in start_ids]
+    outer_ends = [raw for raw, bm_id in unit["trailing"] if bm_id not in start_ids]
+    return paired_starts, paired_ends, outer_starts, outer_ends
+
+
+def _figure_row_table(units, xml):
+    """Borderless table: one column per figure (image + own caption), side by side."""
+    total = _text_width(xml)
+    count = len(units)
+    base = total // count
+    widths = [base] * count
+    widths[-1] += total - base * count
+    grid = "".join('<w:gridCol w:w="%d" />' % width for width in widths)
+    cells = []
+    outer_starts = []
+    outer_ends = []
+    for unit, width in zip(units, widths):
+        starts, ends, outer_s, outer_e = _pair_bookmarks(unit)
+        outer_starts.extend(outer_s)
+        outer_ends.extend(outer_e)
+        inner = "".join(starts) + unit["figure"] + unit["caption"] + "".join(ends)
+        cells.append(
+            '<w:tc><w:tcPr><w:tcW w:w="%d" w:type="dxa" /></w:tcPr>%s</w:tc>' % (width, inner)
+        )
+    return (
+        "".join(outer_starts) +
+        '<w:tbl><w:tblPr><w:tblW w:w="%d" w:type="dxa" />' % total + _EQ_NONE_BORDERS +
+        '<w:tblLayout w:type="fixed" /><w:jc w:val="center" /></w:tblPr>'
+        "<w:tblGrid>" + grid + "</w:tblGrid><w:tr>" + "".join(cells) + "</w:tr></w:tbl>" +
+        "".join(outer_ends)
+    )
+
+
+def _rewrite_figure_rows(xml):
+    """Lay out adjacent stand-alone figures side by side, keeping separate numbers."""
+    body_open = xml.find("<w:body>")
+    body_close = xml.rfind("</w:body>")
+    if body_open < 0 or body_close < body_open:
+        return xml, 0
+    offset = body_open + len("<w:body>")
+    tokens = _body_tokens(xml[offset:body_close])
+    out = []
+    rows = 0
+    index = 0
+    count = len(tokens)
+    while index < count:
+        kind, raw = tokens[index]
+        if kind not in ("bmStart", "p"):
+            out.append(raw)
+            index += 1
+            continue
+        units = []
+        cursor = index
+        while True:
+            unit = _figure_unit(tokens, cursor)
+            if not unit:
+                break
+            units.append(unit)
+            cursor = unit["end"]
+            nxt = cursor
+            while nxt < count and tokens[nxt][0] == "ws":
+                nxt += 1
+            if nxt < count and tokens[nxt][0] in ("bmStart", "p") and _figure_unit(tokens, nxt):
+                cursor = nxt
+                continue
+            break
+        if len(units) >= 2:
+            out.append(_figure_row_table(units, xml))
+            rows += 1
+            index = cursor
+        elif units:
+            out.append("".join(tok for _, tok in tokens[index:units[0]["end"]]))
+            index = units[0]["end"]
+        else:
+            out.append(raw)
+            index += 1
+    if not rows:
+        return xml, 0
+    return xml[:offset] + "".join(out) + xml[body_close:], rows
+
+
 def _fix_docx_layout(docx_path):
     """Post-process a .docx: thesis-style equations and 宋体 citation numbers."""
     try:
@@ -377,7 +556,8 @@ def _fix_docx_layout(docx_path):
         return False
     fixed, equations = _rewrite_equation_tables(xml)
     fixed, citations = _fontify_citation_superscripts(fixed)
-    if not equations and not citations:
+    fixed, figure_rows = _rewrite_figure_rows(fixed)
+    if not equations and not citations and not figure_rows:
         return False
     entries["word/document.xml"] = fixed.encode("utf-8")
     tmp_path = docx_path + ".tmp"

@@ -91,6 +91,7 @@ dist\MDReaderPro\MDReaderPro.exe --unregister     # 取消右键菜单
 - **章节公式编号与右对齐**：`pandoc-crossref` 的 `chapters: true` + `autoEqnLabels: true` + `tableEqns: true` + `chapDelim: "-"`，并追加 `--top-level-division=chapter`。编号采用国标式样 `(5-1)`（图 / 表同样为 `5-1`）。公式排版对齐论文模板：**公式在正文宽度内居中、编号右对齐到右边距**。HTML 把 crossref 的两列表格压平（公式居中、编号绝对定位到右侧）；Word 导出后改写为**三列无边框表格**（左列留空 / 中列公式居中 / 右列编号右对齐，列宽 12%–76%–12%），并给公式内每个 OMML run 显式写入 `Cambria Math` + 12 pt，保证同一公式内字母等大；编号使用非断连字符，不会折行。
 - **引用上标字体**：Word 导出后把正文引用数字上标（`vertAlign=superscript` 且内容为数字/括号）统一改为宋体（`w:rFonts` 的 ascii / hAnsi / eastAsia / cs 全为宋体），与论文模板一致；HTML 预览同样用 `SimSun/宋体` 渲染引用上标。
 - **子图网格**：`subfigGrid: true` 让同一段落的多张图片在 Word 与 HTML 中生成两列表格及 `a`/`b` 子图标签，并合并到总图题。
+- **独立编号并排图**：需要论文模板那种「两张图并排、各自编号、各自图名」（如 图2.9 原图 / 图2.10 分割后）时，不要用 `::: {#fig:xxx}` 子图分组，而是把每张图写成独立的图（**两张图之间空一行**，各写自己的 `{#fig:...}` 与 alt 图名）。相邻的独立图在 HTML 预览与 Word 导出中自动排成一行（Word 为无边框多列表格，每格一张图 + 自己的图名），`[@fig:...]` 分别指向各自编号；也可用 `::: {.fig-row}` 显式包裹。
 - **LaTeX 公式**：pandoc 原生 MathML，离线显示，无需 MathJax CDN。
 - **图片与体积优化**：不再使用 `--embed-resources`（示例 HTML 从 3.3 MB 降至约 50 KB），改为内联 CSS + 将相对图片路径解析为绝对 `file:///` URL；并按 `(文件修改时间, 设置指纹)` 缓存渲染结果，重复打开秒开。
 - **论文引用**：`--citeproc` 读取文档 YAML 与设置中的 BibTeX，生成顺序编码引用与文后参考文献；点击上标可跳转。

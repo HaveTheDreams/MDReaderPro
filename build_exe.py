@@ -32,11 +32,7 @@ def _upx_candidates():
 
 
 def _trim_unused_qt():
-    """PyInstaller's PySide6 hook bundles all Qt modules; move unused ones aside.
-
-    Moving (instead of deleting) also avoids bulk-delete safeguards on the
-    thousands of files inside e.g. the qml/ directory.
-    """
+    """PyInstaller's PySide6 hook bundles all Qt modules; delete unused ones."""
     qt = os.path.join(INTERNAL, "PySide6")
     prefixes = (
         "Qt63D", "Qt6Charts", "Qt6DataVisualization", "Qt6Graphs", "Qt6Labs",
@@ -44,18 +40,20 @@ def _trim_unused_qt():
         "Qt6QuickControls2", "Qt6QuickDialogs2", "Qt6QuickNativeStyle",
         "Qt6QuickTemplates2",
     )
-    backup = tempfile.mkdtemp(prefix="mdreader_trim_", dir=os.path.dirname(ROOT))
-    moved = 0
+    removed = 0
     for name in os.listdir(qt):
         if name.startswith(prefixes) or name in ("translations", "qml"):
             path = os.path.join(qt, name)
             try:
-                shutil.move(path, os.path.join(backup, name))
-                moved += 1
-            except OSError:
-                pass
-    if moved:
-        print("Moved %d unused Qt modules / resources to %s" % (moved, backup))
+                if os.path.isdir(path):
+                    shutil.rmtree(path)
+                else:
+                    os.remove(path)
+                removed += 1
+            except OSError as exc:
+                print("Could not remove unused Qt item:", name, exc)
+    if removed:
+        print("Removed %d unused Qt modules / resources" % removed)
 
 
 def _optimize():
@@ -93,19 +91,14 @@ def main():
         with os.fdopen(fd, "wb") as out, open(existing, "rb") as src:
             out.write(src.read())
 
-    # PyInstaller's COLLECT step bulk-deletes a previous onedir tree, which is
-    # blocked by the workspace delete guard. Move the old tree aside instead,
-    # using a same-volume rename (a cross-volume shutil.move copies + deletes
-    # and trips the same guard). The backup is left in place for manual cleanup.
-    old_tree = None
+    # Remove the previous onedir tree outright so stale files never linger
+    # and no backup folders pile up next to the project.
     if os.path.isdir(APP_DIR):
         try:
-            holder = tempfile.mkdtemp(prefix="mdreader_old_", dir=os.path.dirname(ROOT))
-            shutil.move(APP_DIR, os.path.join(holder, "MDReaderPro"))
-            old_tree = holder
-            print("Moved previous build aside (same volume):", holder)
+            shutil.rmtree(APP_DIR)
+            print("Removed previous build:", APP_DIR)
         except OSError as exc:
-            print("Could not move previous build:", exc)
+            print("Could not remove previous build:", exc)
 
     cmd = [
         sys.executable, "-m", "PyInstaller",
@@ -135,8 +128,6 @@ def main():
             print("Migrated settings:", old_settings, "->", new_settings)
 
     _optimize()
-    if old_tree:
-        print("Previous build kept at:", old_tree)
     print("Built:", os.path.join(APP_DIR, "MDReaderPro.exe"))
 
 

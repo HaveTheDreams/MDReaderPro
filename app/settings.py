@@ -132,7 +132,7 @@ def resolve_bib_paths(settings):
 
 # Bump when built-in rendering defaults change (e.g. assets/crossref-zh.yaml)
 # so HTML cached by a previous build is not reused.
-RENDER_REVISION = 5
+RENDER_REVISION = 6
 
 
 def render_fingerprint(settings):

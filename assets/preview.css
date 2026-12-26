@@ -110,6 +110,17 @@ figure.subfigures > table td { border: none !important; padding: 4px 8px !import
 figure.subfigures > table figure { margin: 0; }
 figure.subfigures > table figcaption { text-align: center; font-weight: 600; color: var(--md-accent); }
 figure.subfigures > figcaption { text-align: center; margin-top: .8em; }
+/* 相邻独立图片（或显式 .fig-row 容器）并排成一行：每张图保留自身编号与图名 */
+.mdreader-fig-row, div.fig-row {
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  gap: 16px;
+  margin: 1.6em 0;
+}
+.mdreader-fig-row > figure, div.fig-row > figure { margin: 0; min-width: 0; flex: 0 1 auto; }
+.mdreader-fig-row > figure img, div.fig-row > figure img { max-width: 100%; }
+.mdreader-fig-row > figure figcaption, div.fig-row > figure figcaption { text-align: center; }
 table {
   border-collapse: collapse;
   width: 100%;

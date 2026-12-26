@@ -46,3 +46,9 @@
 
 ## 第十轮：编辑区软换行（已完成）
 - [x] T31 编辑器按窗口宽度自动换行：`CodeEditor` 开启 `LineWrapMode.WidgetWidth` + `WrapAtWordBoundaryOrAnywhere`（VS Code 式，长段落折行、无横向滚动）。连带修正滚动联动：只读方向改用 `cursorForPosition(QPoint(0,0)).blockNumber()` 取“首行可见源码行”；回写方向因软换行后滚动条按折行计数、`blockBoundingGeometry` 受惰性排版影响不可靠，改为 `QTextCursor + centerCursor()` 强制排版后做最多 6 次反馈校正（`bar.value() += target - 当前首行`），并用 `QSignalBlocker` 保证临时移动光标不触发 `cursorPositionChanged`（结束后恢复原光标）。实测长段落块高 108px（6 行折行）：`_scroll_editor_to_line(30)` → 首行 30、预览顶行 30.0003；预览滚到 3600px（顶行 8.1）→ 编辑器首行 8
+
+## 第十一轮：论文式独立编号并排图 / 构建直接删除旧产物（已完成）
+- [x] T32 验证独立编号子图：对比 `samples/李令麒论文定稿20250604.docx` 的 图2.9 原图 / 图2.10 分割后（两张图各自编号、各自图名并排）与 pandoc 输出——去掉 `::: {#fig:...}` 子图分组、每张图写成独立 `{#fig:...}` 图（中间空一行）即可分别编号并独立交叉引用；同一段落多图或表格内图片 crossref 不识别，不可行
+- [x] T33 HTML 并排：`preview.css` 增加 `.mdreader-fig-row / div.fig-row` 横向弹性布局；`html_hooks` 注入独立的 `mdreader-figure-script`，把相邻顶层 `<figure>` 包成一行（按图片 `width=xx%` 作为弹性占比、图片铺满各自栏宽），`.fig-row` 容器同样处理。offscreen 实测两图同一行（top 一致、左右并排）且子图网格样例不受影响（rows=0）
+- [x] T34 Word 并排：`renderer._rewrite_figure_rows` 把相邻的 `CaptionedFigure + ImageCaption` 段落组改写为无边框多列表格（列宽均分正文宽度、每格一图一图名，书签按 id 配对分别保留在格内或表格外）。实测两图导出为 2 列 4153/4153 无边框表格、单元格各含图与各自图名（图 1-1 原图 / 图 1-2 分割后）、单图不合并、书签配对平衡、模板 reference-doc 同样生效；样例 2.3 导出表格/图片数与改动前一致
+- [x] T35 构建脚本改为直接删除：`build_exe.py` 的旧 `dist/MDReaderPro` 与 `_trim_unused_qt()` 裁剪的 Qt 模块由「移动到 mdreader_old_/mdreader_trim_ 备份目录」改为 `shutil.rmtree` / `os.remove` 直接删除，不再在 `D:\Github` 留下备份文件夹（本地 settings.json 仍在构建前临时备份、构建后恢复）

@@ -10,6 +10,7 @@ INLINE_CSS_ID = "mdreader-inline-css"
 STYLE_ID = "mdreader-hooks-style"
 SCRIPT_ID = "mdreader-hooks-script"
 SCROLL_SCRIPT_ID = "mdreader-scroll-script"
+FIGURE_SCRIPT_ID = "mdreader-figure-script"
 
 CITATION_CSS = """
 <style id="mdreader-hooks-style">
@@ -145,6 +146,55 @@ HOOKS_JS = """
 </script>
 """
 
+FIGURE_JS = """
+<script id="mdreader-figure-script">
+(function(){
+  // Figures that end up next to each other (each with its own number and
+  // caption) are laid out side by side, like the two-up figures in thesis
+  // templates. The same applies to an explicit ::: {.fig-row} container.
+  function isPlainFigure(el){
+    return el && el.tagName === 'FIGURE' && !el.classList.contains('subfigures');
+  }
+  function normalizeRow(row){
+    row.classList.add('mdreader-fig-row');
+    for (var i = 0; i < row.children.length; i++) {
+      var fig = row.children[i];
+      if (!isPlainFigure(fig)) { continue; }
+      var img = fig.querySelector('img');
+      var width = img ? (img.style.width || '') : '';
+      if (width && width.charAt(width.length - 1) === '%') {
+        fig.style.flex = '0 1 ' + width;
+        img.style.width = '100%';
+      }
+    }
+  }
+  function layout(){
+    var rows = document.querySelectorAll('div.fig-row');
+    for (var r = 0; r < rows.length; r++) { normalizeRow(rows[r]); }
+    var nodes = Array.prototype.slice.call(document.body.children);
+    for (var i = 0; i < nodes.length; i++) {
+      var el = nodes[i];
+      if (!isPlainFigure(el)) { continue; }
+      var group = [el];
+      var j = i + 1;
+      while (j < nodes.length && isPlainFigure(nodes[j])) { group.push(nodes[j]); j++; }
+      if (group.length > 1) {
+        var row = document.createElement('div');
+        row.className = 'mdreader-fig-row';
+        el.parentNode.insertBefore(row, el);
+        for (var k = 0; k < group.length; k++) { row.appendChild(group[k]); }
+        normalizeRow(row);
+      }
+      i = j - 1;
+    }
+  }
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', layout);
+  } else { layout(); }
+})();
+</script>
+"""
+
 SCROLL_JS = """
 <script id="mdreader-scroll-script">
 (function(){
@@ -240,6 +290,7 @@ _INLINE_CSS_RE = re.compile(r'<style id="' + INLINE_CSS_ID + r'">.*?</style>\s*'
 _STYLE_RE = re.compile(r'<style id="' + STYLE_ID + r'">.*?</style>\s*', re.S)
 _SCRIPT_RE = re.compile(r'<script id="' + SCRIPT_ID + r'">.*?</script>\s*', re.S)
 _SCROLL_SCRIPT_RE = re.compile(r'<script id="' + SCROLL_SCRIPT_ID + r'">.*?</script>\s*', re.S)
+_FIGURE_SCRIPT_RE = re.compile(r'<script id="' + FIGURE_SCRIPT_ID + r'">.*?</script>\s*', re.S)
 _HTML_TAG_RE = re.compile(r'<html\b([^>]*)>', re.I)
 
 
@@ -294,6 +345,7 @@ def apply(html_path, settings=None, md_dir=None):
     html = _STYLE_RE.sub("", html)
     html = _SCRIPT_RE.sub("", html)
     html = _SCROLL_SCRIPT_RE.sub("", html)
+    html = _FIGURE_SCRIPT_RE.sub("", html)
     html = _rewrite_images(html, md_dir)
 
     def _set_theme(match):
@@ -303,7 +355,7 @@ def apply(html_path, settings=None, md_dir=None):
 
     # Scroll sync must work even when citation jumping is disabled in settings,
     # so its script is injected independently of the citation hooks.
-    inject = _inline_css(theme) + SCROLL_JS + (CITATION_CSS + HOOKS_JS if enabled else "")
+    inject = _inline_css(theme) + SCROLL_JS + FIGURE_JS + (CITATION_CSS + HOOKS_JS if enabled else "")
     if "</head>" in html:
         html = html.replace("</head>", inject + "</head>", 1)
     else:
