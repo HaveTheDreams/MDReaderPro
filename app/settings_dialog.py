@@ -122,10 +122,28 @@ class SettingsDialog(QDialog):
         self.csl_mode.addItem("始终使用内置 GB/T 7714", app_settings.CSL_BUILTIN)
         self.csl_mode.addItem("始终使用自定义 CSL 文件", app_settings.CSL_CUSTOM)
         self.csl_row = _PathRow(content, "选择 .csl 文件", "CSL 样式 (*.csl);;所有文件 (*)")
+        self.root_file_row = _PathRow(
+            content, "含 bibliography 的主文档（章文件可共用，对应 PandocCiter.RootFile）",
+            "Markdown (*.md *.markdown);;所有文件 (*)",
+        )
+        self.citation_format = QLineEdit(content)
+        self.citation_format.setPlaceholderText(
+            "author, title, journal, container-title, publisher, booktitle, year"
+        )
+        self.citation_format.setToolTip(
+            "对应 PandocCiter.CitationFormat：@ 补全检索、候选提示与悬停文档使用的 BibTeX 字段（英文逗号分隔）"
+        )
+        self.crossref_mode = QComboBox(content)
+        self.crossref_mode.addItem("完整（显示图名 / 表题 / 章节标题 / 公式）", "full")
+        self.crossref_mode.addItem("仅标签（不解析标题）", "minimal")
+        self.crossref_mode.addItem("不提示交叉引用", "none")
         self.citation_jump = QCheckBox("点击数字引用上标跳转到对应参考文献", content)
         cite_form.addRow("默认 BibTeX:", self.bib_row)
         cite_form.addRow("样式来源:", self.csl_mode)
         cite_form.addRow("自定义 CSL:", self.csl_row)
+        cite_form.addRow("根文档:", self.root_file_row)
+        cite_form.addRow("补全字段:", self.citation_format)
+        cite_form.addRow("交叉引用补全:", self.crossref_mode)
         cite_form.addRow(self.citation_jump)
         form_root.addWidget(cite_box)
 
@@ -231,6 +249,13 @@ class SettingsDialog(QDialog):
         self.crossref_row.set_value(values.get("crossref_exe", ""))
         self.crossref_yaml_row.set_value(values.get("crossref_yaml", ""))
         self.bib_row.set_value(values.get("bib_paths", ""))
+        self.root_file_row.set_value(values.get("root_file", ""))
+        self.citation_format.setText(
+            values.get("citation_format", app_settings.DEFAULTS["citation_format"])
+        )
+        mode = values.get("crossref_mode", "full")
+        idx = self.crossref_mode.findData(mode)
+        self.crossref_mode.setCurrentIndex(idx if idx >= 0 else 0)
         self.crossref_chapters.setChecked(bool(values.get("crossref_chapters", True)))
         self.chapters_depth.setValue(int(values.get("crossref_chapters_depth", 1)))
         self.auto_eqn_labels.setChecked(bool(values.get("crossref_auto_eqn_labels", True)))
@@ -265,6 +290,9 @@ class SettingsDialog(QDialog):
             "equation_right_align": self.equation_right_align.isChecked(),
             "crossref_subfig_grid": self.subfig_grid.isChecked(),
             "bib_paths": self.bib_row.value(),
+            "root_file": self.root_file_row.value(),
+            "citation_format": self.citation_format.text().strip(),
+            "crossref_mode": self.crossref_mode.currentData(),
             "csl_mode": self.csl_mode.currentData(),
             "csl_path": self.csl_row.value(),
             "citation_jump_enabled": self.citation_jump.isChecked(),
@@ -287,6 +315,8 @@ class SettingsDialog(QDialog):
             checks.append(("pandoc-crossref", values["crossref_exe"]))
         if values["crossref_yaml"]:
             checks.append(("交叉引用语言文件", values["crossref_yaml"]))
+        if values["root_file"]:
+            checks.append(("根文档", values["root_file"]))
         if values["csl_mode"] == app_settings.CSL_CUSTOM and values["csl_path"]:
             checks.append(("CSL 文件", values["csl_path"]))
         if values["docx_reference_doc"]:

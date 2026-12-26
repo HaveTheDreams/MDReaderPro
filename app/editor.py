@@ -4,6 +4,7 @@ import re
 from PySide6.QtCore import (
     QAbstractListModel,
     QModelIndex,
+    QPoint,
     QRect,
     QSignalBlocker,
     QSize,
@@ -15,6 +16,7 @@ from PySide6.QtGui import (
     QColor,
     QFontMetrics,
     QKeySequence,
+    QSyntaxHighlighter,
     QTextCharFormat,
     QTextCursor,
     QTextOption,
@@ -29,13 +31,27 @@ from PySide6.QtWidgets import (
     QStyle,
     QStyledItemDelegate,
     QTextEdit,
+    QToolTip,
     QVBoxLayout,
     QWidget,
 )
 
 from . import completion, ui_style
 
-_TOKEN_RE = re.compile(r"(?:^|[\s\[;,(])@([A-Za-z0-9_.:-]*)$")
+# Pandoc Citer trigger rule: '@' at the start of a line or after space / '['
+# / ';' / '-'; the query may contain any text except whitespace and ']'.
+# A preceding non-ASCII character (e.g. Chinese prose: "见@fig:x") also
+# triggers so inline citations work in Chinese sentences, while `text@`
+# still never triggers (protects e-mail addresses).
+_TOKEN_RE = re.compile(r"(?:^|[ ;\[-]|[^\x00-\x7F])@([^\]\s]*)$")
+# Pandoc Citer syntax grammar: inline `@key` / `[-@key]` / `[@key]` and
+# crossref labels `@fig:...`.
+_HIGHLIGHT_RULES = (
+    (re.compile(r"(^|[\s(])(-?@[^\s\]{},~#%\\'\"=()]+)"), 2),
+    (re.compile(r"(\[)(-?@[^\s\]{},~#%\\'\"=()]+)"), 2),
+    (re.compile(r"@(?:fig|tbl|sec|eq|lst):\w+"), 0),
+)
+_HOVER_TOKEN_RE = re.compile(r"@([\w.:\-]+)")
 _HEADING_RE = re.compile(r"^\s{0,3}(#{1,6})\s+(.+?)\s*$")
 _SLUG_CLEAN_RE = re.compile(r"[^\w\u4e00-\u9fff-]+", re.UNICODE)
 
@@ -99,6 +115,30 @@ def current_heading_for_line(md_text, line_no):
         if m:
             found = {"level": len(m.group(1)), "text": _normalize_heading(m.group(2)), "line": idx}
     return found
+
+
+class CitationHighlighter(QSyntaxHighlighter):
+    """Colour inline citations / crossrefs like Pandoc Citer's grammar."""
+
+    def __init__(self, document):
+        super().__init__(document)
+        self._dark = False
+
+    def set_dark(self, dark):
+        dark = bool(dark)
+        if dark == self._dark:
+            return
+        self._dark = dark
+        self.rehighlight()
+
+    def highlightBlock(self, text):
+        fmt = QTextCharFormat()
+        fmt.setForeground(QColor("#58a6ff" if self._dark else "#0969da"))
+        for pattern, group in _HIGHLIGHT_RULES:
+            for match in pattern.finditer(text):
+                start, end = match.span(group)
+                if end > start:
+                    self.setFormat(start, end - start, fmt)
 
 
 class CompletionModel(QAbstractListModel):
@@ -238,6 +278,8 @@ class MarkdownEditor(QPlainTextEdit):
 
     save_requested = Signal()
     cursor_heading_changed = Signal(object)
+    # (bib_file, line, cite_key) emitted by Ctrl+Click "go to definition".
+    definition_requested = Signal(str, int, str)
 
     def __init__(self, parent=None, context_provider=None, settings_provider=None):
         super().__init__(parent)
@@ -253,6 +295,11 @@ class MarkdownEditor(QPlainTextEdit):
         # scrolling horizontally.
         self.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
         self.setWordWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
+        # Hover documentation and Ctrl+Click definition for inline citations.
+        self.viewport().setMouseTracking(True)
+        self._hover_token = ""
+        self._highlighter = CitationHighlighter(self.document())
+        self.refresh_highlight_theme()
 
         self._completion_model = CompletionModel(self)
         self.completer = QCompleter(self._completion_model, self)
@@ -279,6 +326,9 @@ class MarkdownEditor(QPlainTextEdit):
         if event.matches(QKeySequence.StandardKey.Save):
             self.save_requested.emit()
             return
+        if self._hover_token:
+            self._hover_token = ""
+            QToolTip.hideText()
         popup = self.completer.popup()
         if popup.isVisible() and event.key() in (
             Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Tab,
@@ -292,6 +342,115 @@ class MarkdownEditor(QPlainTextEdit):
                 self._on_popup_activated(index)
                 return
         super().keyPressEvent(event)
+
+    def refresh_highlight_theme(self):
+        settings = self.settings_provider() or {}
+        self._highlighter.set_dark(ui_style.is_dark(settings.get("theme", "light")))
+
+    # --- Pandoc Citer hover / go-to-definition -----------------------------
+    def _token_at(self, block_text, column):
+        for match in _HOVER_TOKEN_RE.finditer(block_text):
+            if match.start() <= column <= match.end():
+                return match.group(1)
+        return ""
+
+    def _token_at_position(self, pos):
+        cursor = self.cursorForPosition(pos)
+        text = cursor.block().text()
+        column = cursor.positionInBlock()
+        return self._token_at(text, column) or self._token_at(text, max(0, column - 1))
+
+    def _documentation_for(self, token):
+        md_text, source_path = self.context_provider()
+        settings = self.settings_provider() or {}
+        candidate = token
+        while candidate:
+            doc = completion.documentation(md_text, source_path, candidate, settings)
+            if doc:
+                return doc
+            if candidate[-1] in ".:-":
+                candidate = candidate[:-1]
+            else:
+                break
+        return ""
+
+    def _update_hover_tip(self, pos):
+        token = self._token_at_position(pos)
+        if token == self._hover_token:
+            return
+        self._hover_token = token
+        if not token:
+            QToolTip.hideText()
+            return
+        doc = self._documentation_for(token)
+        if doc:
+            QToolTip.showText(
+                self.viewport().mapToGlobal(pos) + QPoint(14, 18), doc, self.viewport()
+            )
+        else:
+            QToolTip.hideText()
+
+    def mouseMoveEvent(self, event):
+        super().mouseMoveEvent(event)
+        if event.buttons() == Qt.MouseButton.NoButton:
+            self._update_hover_tip(event.position().toPoint())
+
+    def leaveEvent(self, event):
+        self._hover_token = ""
+        QToolTip.hideText()
+        super().leaveEvent(event)
+
+    def mousePressEvent(self, event):
+        if (event.button() == Qt.MouseButton.LeftButton
+                and event.modifiers() & Qt.KeyboardModifier.ControlModifier):
+            token = self._token_at_position(event.position().toPoint())
+            if token and self._activate_definition(token):
+                event.accept()
+                return
+        super().mousePressEvent(event)
+
+    def _activate_definition(self, token):
+        md_text, source_path = self.context_provider()
+        settings = self.settings_provider() or {}
+        candidate = token
+        while candidate:
+            info = completion.entry_info(md_text, source_path, candidate, settings)
+            if info:
+                if info["kind"] == "bib":
+                    self.definition_requested.emit(
+                        info.get("file", ""), int(info.get("line", 1) or 1), candidate
+                    )
+                    return True
+                if info["kind"] == "crossref":
+                    return self._jump_to_label(candidate)
+                return False
+            if candidate[-1] in ".:-":
+                candidate = candidate[:-1]
+            else:
+                break
+        return False
+
+    def _jump_to_label(self, label):
+        pattern = re.compile(r"\{#" + re.escape(label) + r"(?=[\s}])")
+        for idx, line in enumerate(self.toPlainText().splitlines()):
+            if pattern.search(line):
+                block = self.document().findBlockByNumber(idx)
+                cursor = QTextCursor(block)
+                self.setTextCursor(cursor)
+                self.centerCursor()
+                self.ensureCursorVisible()
+                fmt = QTextCharFormat()
+                fmt.setBackground(QColor("#ddf4ff"))
+                selection = QTextEdit.ExtraSelection()
+                selection.format = fmt
+                selection.cursor = QTextCursor(block)
+                selection.cursor.movePosition(
+                    QTextCursor.MoveOperation.EndOfBlock, QTextCursor.MoveMode.KeepAnchor
+                )
+                self.setExtraSelections([selection])
+                self._highlight_timer.start(1600)
+                return True
+        return False
 
     def _on_popup_activated(self, index):
         if not index.isValid():
@@ -342,7 +501,11 @@ class MarkdownEditor(QPlainTextEdit):
                     details = completion.details(md_text, source_path, settings)
                     rows = [(key, details.get(key, "")) for key in items]
                     self._completion_model.set_items(rows)
-                    self.completer.setCompletionPrefix(prefix)
+                    # Rows are already filtered by completion.candidates()
+                    # (substring match over key + author/title/journal/year,
+                    # like Pandoc Citer); clear Qt's own prefix filter so
+                    # matches that do not start with the typed query survive.
+                    self.completer.setCompletionPrefix("")
                     self._completion_start = start
                     self._completion_delegate.set_dark(
                         ui_style.is_dark(settings.get("theme", "light"))
@@ -425,7 +588,7 @@ class EditorPanel(QWidget):
     menu; keeping them off the top strip avoids a redundant button row.
     """
 
-    _HINT = "Ctrl+S 保存 · 输入 @ 补全文献与交叉引用 · 编辑菜单 / 右键可插入模板"
+    _HINT = "Ctrl+S 保存 · 输入 @ 补全文献与交叉引用 · 悬停查看文献信息 · Ctrl+单击跳转定义"
 
     def __init__(self, parent=None, context_provider=None, settings_provider=None):
         super().__init__(parent)

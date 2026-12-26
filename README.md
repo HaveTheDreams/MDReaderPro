@@ -9,8 +9,8 @@
 | `main.py` | 程序入口（命令行打开、导出 Word 与右键菜单开关） |
 | `app/renderer.py` | pandoc 渲染管线（文件 / 内存文本 → HTML、DOCX）、crossref 配置合成与渲染缓存 |
 | `app/window.py` | PySide6 主窗口（菜单栏、工具栏、快捷键、右键菜单、查找、大纲、分栏编辑、异步渲染） |
-| `app/editor.py` | Markdown 编辑器、`@` 补全、标题行定位与行高亮 |
-| `app/completion.py` | BibTeX key（含 mtime 缓存）、pandoc-crossref 标签解析与官方语法模板 |
+| `app/editor.py` | Markdown 编辑器、`@` 补全、行内引用高亮 / 悬停 / Ctrl+单击定义、标题行定位与行高亮 |
+| `app/completion.py` | Pandoc Citer 风格文献补全与悬停文档：BibTeX / CSL JSON 字段解析（含 mtime 缓存）、子串检索、pandoc-crossref 标签标题解析与官方语法模板 |
 | `app/html_hooks.py` | 内联 CSS、绝对图片 URL、引用上标跳转、公式表格与代码复制按钮 |
 | `app/outline.py` | 可停靠大纲树 |
 | `app/settings.py` / `app/settings_dialog.py` | 设置持久化与分组设置对话框 |
@@ -50,8 +50,9 @@ dist\MDReaderPro\MDReaderPro.exe --unregister     # 取消右键菜单
 2. **大纲双向定位**：左侧大纲按标题层级展示，点击条目即滚动到预览对应位置并高亮；**编辑模式下编辑器同时定位到对应 Markdown 标题行并居中高亮**。反之，编辑时移动光标到大纲对应标题也会同步选中。`Ctrl+B` 切换大纲。阅读视图不再在正文开头生成 HTML 目录（与左侧大纲重复）。
 3. **引用跳转**：点击正文中蓝色虚线下划线的数字引用上标，滚动并高亮文末对应参考文献；**鼠标悬停引用上标时，下方弹出被引文献的完整条目**（多条引用逐条列出）；可在设置中关闭跳转。
 4. **编辑与实时渲染**：`Ctrl+M` 进入左编辑、右预览分栏；编辑器**按窗口宽度自动换行**（VS Code 式软换行，`WrapAtWordBoundaryOrAnywhere`，不出现横向滚动条）；修改后约 0.5 秒自动后台渲染（不阻塞界面），`Ctrl+S` 原子写保存；支持 `Ctrl+F` 查找、编辑区右键插入模板、未保存提示。**编辑区与渲染区按源码行双向同步滚动**（与 Markdown Preview Enhanced 类似：以标题、`{#fig:}` / `{#tbl:}` / `{#eq:}` / `{#lst:}` 为锚点做分段线性插值，滚动编辑区会带着预览走，滚动预览也会定位编辑器；软换行下按“首行可见源码行”换算，长段落换行不会错位）。
-   - 输入 `@`（含论文引用常用的 `[@`）弹出补全：文献 key 来自文档 YAML `bibliography` **或设置中的默认 BibTeX 文件**，以及 pandoc-crossref 标签（`@fig:` / `@tbl:` / `@eq:` / `@lst:` / `@sec:`）。单独输入 `[` 不触发补全，以免干扰 Markdown 链接与任务列表；输入 `[@` 立即弹出候选，选中后原地替换为 `[@key`。
-   - 候选框为自适应宽度的双列列表（360–760 px、行高 30 px、最多 12 项）：左侧 `@key`，右侧显示 BibTeX 标题或「交叉引用 · 图/表/公式/代码/章节」；`↑`/`↓` 选择，`Enter` / `Tab` 或鼠标点击/双击确认，`Esc` 收起。输入 `[@fig:` 等类型前缀时只显示对应类型的标签。
+   - 输入 `@` 弹出补全，完整对齐 VS Code 扩展 **Pandoc Citer**：`@` 位于行首或空格 / `[` / `;` / `-` 之后触发，中文行内紧邻正文（如 `见@fig:x`）同样触发；`text@` 仍不触发以保护邮箱。`@` 后可输入任意非空白、非 `]` 的检索词，按**子串**匹配文献 key 以及设置中的「补全字段」（默认 `author` / `title` / `journal` / `container-title` / `publisher` / `booktitle` / `year`，`journaltitle`、`date` 自动映射），也可匹配 pandoc-crossref 标签及其图名 / 表题 / 章节标题；文献来自文档 YAML `bibliography`（支持单路径、内联列表、多行 / 块列表）、**根文档 `RootFile`** 与设置中的默认 BibTeX / CSL JSON 文件（配置路径漏写扩展名时自动尝试 `.json` / `.bib`）；选中后原地替换为 `@key`（`[@` 保持 `[` 前缀）。单独输入 `[` 不触发补全。
+   - 候选框为自适应宽度的双列列表（360–760 px、行高 30 px、最多 12 项）：左侧 `@key`，右侧显示 BibTeX 标题（无标题时显示作者 / 期刊）或交叉引用的真实图名 / 表题 / 章节标题 / 公式；`↑`/`↓` 选择，`Enter` / `Tab` 或鼠标点击/双击确认，`Esc` 收起。输入 `[@fig:` 等类型前缀时只显示对应类型的标签。
+   - **行内引用高亮 / 悬停 / 跳转定义**：编辑器把行内 `@key`、`[-@key]`、`[@key]` 与 `@fig:` / `@tbl:` / `@eq:` / `@lst:` / `@sec:` 标签按 Pandoc Citer 语法规则高亮（随浅 / 深色主题变色）；鼠标悬停在 `@key` / `[@key]` 上弹出该文献的完整字段（`Author:` / `Title:` / `Journal:` / `Year:` 等，按「补全字段」顺序），悬停交叉引用显示图名 / 表题 / 章节标题；`Ctrl+单击` 文献引用打开 bib 文件对应条目（状态栏提示第几行），`Ctrl+单击` 交叉引用跳到本文 `{#label}` 定义行并高亮。
    - 「编辑 → 插入 pandoc-crossref」菜单与**编辑区右键菜单**可插入引用、图、表、式、代码模板，自动生成不重复标签（编辑器顶部不再放置重复按钮）。
    - 实时渲染通过 stdin 传给 pandoc，不写临时 md；相对路径图片与 bib 正常解析。
 5. **查找**：`Ctrl+F` 打开位于内容区顶部的独立查找栏（不占用工具栏，宽度随窗口铺满），阅读视图与编辑视图均支持；自动把当前选中文本填入查询框，重新打开时保留上次查询并立即重新高亮。可区分大小写、上一个/下一个（`Enter` / `Shift+Enter`、`F3` / `Shift+F3`）、`Esc` 关闭；阅读视图显示「第 N / 共 M 项」计数，页面加载中开始查找会在加载完成后自动重试。快捷键由应用级按键过滤器兜底，阅读区（WebEngine 子窗口）持有焦点时同样生效。
@@ -80,7 +81,8 @@ dist\MDReaderPro\MDReaderPro.exe --unregister     # 取消右键菜单
 | --- | --- | --- |
 | 渲染引擎 | pandoc 路径 / crossref 路径 | 留空用内置；可指定匹配版本 |
 | 渲染引擎 | 启用 pandoc-crossref / 语言 YAML | 关闭后不做自动编号；自定义 YAML 完全覆盖内置配置 |
-| 参考文献 | **默认 BibTeX 文件** | 可添加多个 `.bib`（`;` 分隔）；同时用于 `@` 补全与引用渲染，即使文档没有 YAML `bibliography` 也能使用 |
+| 参考文献 | **默认 BibTeX 文件** | 可添加多个 `.bib` / `.bib.json`（`;` 分隔）；同时用于 `@` 补全与引用渲染，即使文档没有 YAML `bibliography` 也能使用 |
+| 参考文献 | 根文档 / 补全字段 / 交叉引用补全 | 对应 PandocCiter 的 `RootFile` / `CitationFormat` / `CrossRefMode`：根文档提供共享 `bibliography`；补全字段决定 `@` 检索、候选提示与悬停文档使用的 BibTeX 字段；交叉引用补全可选 完整 / 仅标签 / 关闭 |
 | 参考文献 | CSL 样式来源 / 自定义 CSL / 引用跳转开关 | 命令行 `--csl` 优先于文档 YAML |
 | 交叉引用与公式 | 章节编号、章节层级（1–3）、自动公式编号、公式编号右对齐、子图网格 | 内置 `crossref-zh.yaml` 默认全部开启，对应 `chapters` / `chaptersDepth` / `autoEqnLabels` / `tableEqns` / `subfigGrid`；如需恢复旧编号可关闭 |
 | 界面与外观 | 主题、预览缩放 | 浅色 / 深色 / 跟随系统，50%–250% |
@@ -95,5 +97,5 @@ dist\MDReaderPro\MDReaderPro.exe --unregister     # 取消右键菜单
 - **LaTeX 公式**：pandoc 原生 MathML，离线显示，无需 MathJax CDN。
 - **图片与体积优化**：不再使用 `--embed-resources`（示例 HTML 从 3.3 MB 降至约 50 KB），改为内联 CSS + 将相对图片路径解析为绝对 `file:///` URL；并按 `(文件修改时间, 设置指纹)` 缓存渲染结果，重复打开秒开。
 - **论文引用**：`--citeproc` 读取文档 YAML 与设置中的 BibTeX，生成顺序编码引用与文后参考文献；点击上标可跳转。
-- **开源参考**：[lierdakil/pandoc-crossref](https://github.com/lierdakil/pandoc-crossref)（章节编号、右对齐公式、子图网格官方方案）、[OffLine911/MarkView](https://github.com/OffLine911/MarkView)（图标工具栏、快捷键、右键菜单）、[NeleBiH/NZ-MDmaster](https://github.com/NeleBiH/NZ-MDmaster)（菜单栏、主题、状态栏、导航）、[berkacunas/Glyph](https://github.com/berkacunas/Glyph)（外部 CSS 样式与查找）、[notolog/notolog-editor](https://github.com/notolog/notolog-editor)（编辑器主题）。实现为自研，未引入新 Python 依赖。
+- **开源参考**：[notZaki/PandocCiter](https://github.com/notZaki/PandocCiter)（`@` 补全触发规则、key + 文献字段子串检索、交叉引用标题提示、悬停文献信息、跳转 bib 定义、语法高亮规则及 `RootFile` / `CitationFormat` / `CrossRefMode` 配置）、[lierdakil/pandoc-crossref](https://github.com/lierdakil/pandoc-crossref)（章节编号、右对齐公式、子图网格官方方案）、[OffLine911/MarkView](https://github.com/OffLine911/MarkView)（图标工具栏、快捷键、右键菜单）、[NeleBiH/NZ-MDmaster](https://github.com/NeleBiH/NZ-MDmaster)（菜单栏、主题、状态栏、导航）、[berkacunas/Glyph](https://github.com/berkacunas/Glyph)（外部 CSS 样式与查找）、[notolog/notolog-editor](https://github.com/notolog/notolog-editor)（编辑器主题）。实现为自研，未引入新 Python 依赖。
 - **本轮交互参考**：Qt 官方 `QCompleter::setPopup()` 文档与 Qt / StackOverflow 社区「自定义 `QListView` + `showEvent` 按内容自适应宽度」方案（修复候选框被 `cursorRect()` 压成 1 px 宽），以及 [marktext/marktext](https://github.com/marktext/marktext) / VSCode 的查找条交互（选中文本预填、重新打开保留查询、`Enter` / `Shift+Enter` 上下项、`Esc` 关闭）；查找栏不放在 `QToolBar` 内，避免 Qt 对隐藏 widget 不布局导致输入框被压缩。

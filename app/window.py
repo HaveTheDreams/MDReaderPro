@@ -184,6 +184,7 @@ class MainWindow(QMainWindow):
         self.editor_panel.editor.save_requested.connect(self.save_editor)
         self.editor_panel.editor.textChanged.connect(self._on_editor_changed)
         self.editor_panel.editor.cursor_heading_changed.connect(self._on_editor_heading)
+        self.editor_panel.editor.definition_requested.connect(self._open_citation_definition)
 
         # Split-mode scroll sync: scrolling the editor scrolls the preview to the
         # same relative position. Throttled because dragging the scrollbar emits
@@ -899,7 +900,16 @@ class MainWindow(QMainWindow):
 
     def _apply_theme(self):
         dark = ui_style.apply(QApplication.instance(), self.settings.get("theme", "light"))
+        self.editor_panel.editor.refresh_highlight_theme()
         self.view.setHtml(welcome_html(dark), QUrl("about:blank")) if not self.current_file else None
+
+    def _open_citation_definition(self, path, line, key):
+        if path and os.path.isfile(path):
+            QDesktopServices.openUrl(QUrl.fromLocalFile(path))
+            self._status("已打开文献定义: %s（%s 第 %d 行）" % (
+                key, os.path.basename(path), line))
+        else:
+            self._status("未找到文献定义: " + key)
 
     def toggle_fullscreen(self):
         if self.isFullScreen():

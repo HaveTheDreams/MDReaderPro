@@ -52,3 +52,13 @@
 - [x] T33 HTML 并排：`preview.css` 增加 `.mdreader-fig-row / div.fig-row` 横向弹性布局；`html_hooks` 注入独立的 `mdreader-figure-script`，把相邻顶层 `<figure>` 包成一行（按图片 `width=xx%` 作为弹性占比、图片铺满各自栏宽），`.fig-row` 容器同样处理。offscreen 实测两图同一行（top 一致、左右并排）且子图网格样例不受影响（rows=0）
 - [x] T34 Word 并排：`renderer._rewrite_figure_rows` 把相邻的 `CaptionedFigure + ImageCaption` 段落组改写为无边框多列表格（列宽均分正文宽度、每格一图一图名，书签按 id 配对分别保留在格内或表格外）。实测两图导出为 2 列 4153/4153 无边框表格、单元格各含图与各自图名（图 1-1 原图 / 图 1-2 分割后）、单图不合并、书签配对平衡、模板 reference-doc 同样生效；样例 2.3 导出表格/图片数与改动前一致
 - [x] T35 构建脚本改为直接删除：`build_exe.py` 的旧 `dist/MDReaderPro` 与 `_trim_unused_qt()` 裁剪的 Qt 模块由「移动到 mdreader_old_/mdreader_trim_ 备份目录」改为 `shutil.rmtree` / `os.remove` 直接删除，不再在 `D:\Github` 留下备份文件夹（本地 settings.json 仍在构建前临时备份、构建后恢复）
+
+## 第十二轮：自动补全对齐 Pandoc Citer（已完成）
+- [x] T36 触发与检索规则对齐 `notZaki/PandocCiter`：触发正则改为 `(?:^|[ ;\[-])@([^\]\s]*)$`（`text@` / `(@` 不触发，`text @` / `[@` / `;@` / `-@` 触发，query 可含中文等任意非空白非 `]` 字符）；检索由「key 前缀」改为「key + author/title/journal/container-title/publisher/booktitle/year 子串」，`journaltitle`/`date` 自动映射为 journal/year；标签正则允许 `{#fig:id width=47%}` 这类带属性写法
+- [x] T37 文献解析升级：自写 BibTeX 字段解析（花括号嵌套、引号、`#` 拼接、多行值、`\{` 转义去保护括号），支持 CSL `.json` 文献与 YAML `bibliography` 块列表/多行列表；交叉引用提示改为真实标题（图 alt、表题、章节标题、代码 caption、公式源码），检索同时匹配标签与标题
+- [x] T38 编辑器适配：`QCompleter` 自带前缀过滤会丢弃「非 key 前缀」命中（PySide6 未暴露 `filterAcceptsRow`），改为候选模型预过滤后 `setCompletionPrefix("")` 展示全部候选，`_completion_start` 仍记录 `@` 位置用于替换。offscreen 实测：`@` 126 项、`@auto` 7 项非前缀命中可见、`@安晓宇`（author 字段）1 项且 Enter 写入 `@AnXiaoYu...`、`[@平台` 命中 3 项（标题 + 两张图 alt）、`@fig:` 5 项显示真实图名、完整 key 精确匹配时收起弹窗；触发边界 `text@` 不弹、`text @`/`[@`/`;@`/`-@` 弹、`(@` 不弹
+
+## 第十三轮：Pandoc Citer 功能完整迁移（已完成）
+- [x] T39 行内引用补全与配置：触发规则增加「前一字符为非 ASCII（中文行内 `见@fig:x` 可触发）」，邮箱 `foo@bar` 仍不触发；`completion` 支持 `citation_format`（CitationFormat，控制检索/提示/悬停字段）、`root_file`（RootFile 共享 bibliography）、`crossref_mode`（full/minimal/none）、bib 路径省略扩展名时自动尝试 `.json` / `.bib`；设置对话框新增「根文档 / 补全字段 / 交叉引用补全」；条目解析保留全部字段并记录 bib 文件与起始行号（CSL JSON 定位 `"id"` 行）
+- [x] T40 行内高亮 / 悬停 / 跳转定义：`CitationHighlighter`（QSyntaxHighlighter）按 PandocCiter 语法高亮 `@key`、`[-@key]`、`[@key]` 与 `@fig:` 等标签并随明暗主题变色；悬停 `@key` / `[@key]` / 交叉引用弹出 `completion.documentation()` 文档（`Author:` / `Title:` / `Journal:` / `Container-title:` / `Year:` 等）；`Ctrl+单击` 文献引用发出 `definition_requested(file, line, key)`，主窗口用系统默认程序打开 bib 并在状态栏提示行号；`Ctrl+单击` 交叉引用跳到本文 `{#label}` 定义行并高亮
+- [x] T41 实测：`见@` 触发 126 项、`见@安晓宇` 1 项、`foo@bar.com` 不触发；高亮格式命中 `@key` / `@fig:auv`（邮箱不命中）；`documentation()` 输出 Author/Title/Journal/Container-title/Year；Ctrl+单击 bib 引用发出 `(毕业.bib, 5, AnXiaoYu...)`，Ctrl+单击 `@fig:auv` 光标跳至定义行 2 并加高亮；设置对话框读写 `citation_format` / `crossref_mode` 正常；`root_file` 实测章文件可检索主文档 bib；`crossref_mode=minimal/none` 分别返回空提示与不列交叉引用；`py_compile` 全部通过
