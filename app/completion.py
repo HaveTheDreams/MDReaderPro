@@ -287,6 +287,8 @@ def _existing_bib_path(path):
 
 
 def _declared_bib_paths(front, base_dir):
+    """Resolve YAML `bibliography` entries against one or more base folders."""
+    bases = [base_dir] if isinstance(base_dir, str) else list(base_dir)
     declared = []
     lines = front.splitlines()
     index = 0
@@ -316,27 +318,34 @@ def _declared_bib_paths(front, base_dir):
         index += 1
     paths = []
     for rel in declared:
-        path = rel if os.path.isabs(rel) else os.path.join(base_dir, rel)
-        found = _existing_bib_path(path)
-        if found and found not in paths:
-            paths.append(found)
+        if os.path.isabs(rel):
+            candidates = [rel]
+        else:
+            candidates = [os.path.join(base, rel) for base in bases if base]
+        for path in candidates:
+            found = _existing_bib_path(path)
+            if found:
+                if found not in paths:
+                    paths.append(found)
+                break
     return paths
 
 
 def _bib_files(md_text, source_path, settings=None):
     front = renderer._front_matter_text(md_text)
+    settings = settings or {}
     md_dir = os.path.dirname(os.path.abspath(source_path)) if source_path else ""
-    paths = _declared_bib_paths(front, md_dir)
+    paths = _declared_bib_paths(front, renderer._resource_dirs(md_dir, settings))
 
     # PandocCiter.RootFile: a master document whose YAML bibliography is shared
     # by chapter files that have no bibliography entry of their own.
-    settings = settings or {}
     root_file = settings.get("root_file", "")
     if root_file and os.path.isfile(root_file):
         try:
             with open(root_file, "r", encoding="utf-8", errors="replace") as f:
                 root_front = renderer._front_matter_text(f.read())
-            for path in _declared_bib_paths(root_front, os.path.dirname(os.path.abspath(root_file))):
+            root_dirs = renderer._resource_dirs(os.path.dirname(os.path.abspath(root_file)), settings)
+            for path in _declared_bib_paths(root_front, root_dirs):
                 if path not in paths:
                     paths.append(path)
         except OSError:

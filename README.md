@@ -81,6 +81,7 @@ dist\MDReaderPro\MDReaderPro.exe --unregister     # 取消右键菜单
 | --- | --- | --- |
 | 渲染引擎 | pandoc 路径 / crossref 路径 | 留空用内置；可指定匹配版本 |
 | 渲染引擎 | 启用 pandoc-crossref / 语言 YAML | 关闭后不做自动编号；自定义 YAML 完全覆盖内置配置 |
+| 渲染引擎 | **相对路径基准文件夹** | 章文件位于子目录（如 `chapters/`）而图片、`bibliography`、`csl`、`crossrefYaml` 等按论文根目录书写时，点「选择文件夹...」指定根目录（如 `D:\PDF-OCR\本科生毕业论文（设计）`）；pandoc 在该目录下运行并优先从此解析相对路径，Markdown 文件所在目录作为后备。留空则仅按文件所在目录解析 |
 | 参考文献 | **默认 BibTeX 文件** | 可添加多个 `.bib` / `.bib.json`（`;` 分隔）；同时用于 `@` 补全与引用渲染，即使文档没有 YAML `bibliography` 也能使用 |
 | 参考文献 | 根文档 / 补全字段 / 交叉引用补全 | 对应 PandocCiter 的 `RootFile` / `CitationFormat` / `CrossRefMode`：根文档提供共享 `bibliography`；补全字段决定 `@` 检索、候选提示与悬停文档使用的 BibTeX 字段；交叉引用补全可选 完整 / 仅标签 / 关闭 |
 | 参考文献 | CSL 样式来源 / 自定义 CSL / 引用跳转开关 | 命令行 `--csl` 优先于文档 YAML |

@@ -295,16 +295,24 @@ _HTML_TAG_RE = re.compile(r'<html\b([^>]*)>', re.I)
 
 
 def _resolve_image_src(src, md_dir):
-    """Turn a relative image path into an absolute file:// URL."""
+    """Turn a relative image path into an absolute file:// URL.
+
+    md_dir may be one directory or an ordered list of search directories
+    (configured resource root first, then the Markdown file's own folder).
+    """
     if not src or not md_dir:
         return src
     if src.startswith(("data:", "http:", "https:", "file:", "//")):
         return src
     rel = unquote(urlsplit(src).path)
-    full = os.path.abspath(os.path.join(md_dir, rel))
-    if not os.path.isfile(full):
-        return src
-    return Path(full).as_uri()
+    dirs = [md_dir] if isinstance(md_dir, str) else list(md_dir)
+    for base in dirs:
+        if not base:
+            continue
+        full = os.path.abspath(os.path.join(base, rel))
+        if os.path.isfile(full):
+            return Path(full).as_uri()
+    return src
 
 
 def _rewrite_images(html, md_dir):

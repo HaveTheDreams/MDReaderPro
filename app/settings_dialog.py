@@ -29,14 +29,16 @@ from . import settings as app_settings
 class _PathRow(QWidget):
     """Line edit plus a '浏览...' button for choosing one or more local files."""
 
-    def __init__(self, parent, placeholder="", file_filter="所有文件 (*)", multiple=False):
+    def __init__(self, parent, placeholder="", file_filter="所有文件 (*)", multiple=False,
+                 directory=False):
         super().__init__(parent)
         self.file_filter = file_filter
         self.multiple = multiple
+        self.directory = directory
         self.edit = QLineEdit(self)
         self.edit.setPlaceholderText(placeholder)
         self.edit.setMinimumWidth(300)
-        btn = QPushButton("添加..." if multiple else "浏览...", self)
+        btn = QPushButton("添加..." if multiple else ("选择文件夹..." if directory else "浏览..."), self)
         btn.clicked.connect(self._browse)
         row = QHBoxLayout(self)
         row.setContentsMargins(0, 0, 0, 0)
@@ -49,6 +51,12 @@ class _PathRow(QWidget):
 
     def _browse(self):
         current = self.edit.text().strip()
+        if self.directory:
+            start_dir = current if current and os.path.isdir(current) else ""
+            chosen = QFileDialog.getExistingDirectory(self, "选择文件夹", start_dir)
+            if chosen:
+                self.edit.setText(os.path.abspath(chosen))
+            return
         existing = app_settings.split_paths(current) if self.multiple else []
         start_dir = (
             os.path.dirname(existing[-1]) if existing
@@ -104,10 +112,22 @@ class SettingsDialog(QDialog):
         self.crossref_enabled = QCheckBox("启用 pandoc-crossref（图 / 表 / 式交叉引用）", content)
         self.crossref_row = _PathRow(content, "留空则使用内置 pandoc-crossref", "可执行文件 (*.exe);;所有文件 (*)")
         self.crossref_yaml_row = _PathRow(content, "留空则使用内置配置（可在下方自定义章节/公式/子图）", "YAML 文件 (*.yaml *.yml);;所有文件 (*)")
+        self.resource_root_row = _PathRow(
+            content,
+            "留空则相对于 Markdown 文件所在目录（章文件在子目录时选论文根目录）",
+            directory=True,
+        )
+        self.resource_root_row.setToolTip(
+            "相对路径基准文件夹：pandoc 在此目录下运行并优先从这里解析图片、\n"
+            "bibliography、csl、crossrefYaml 等相对路径；文件所在目录作为后备。\n"
+            "例如章节位于 chapters/ 下，而引用的资源写成 20_写作/assets/... 或 00_配置/毕业.bib 时，"
+            "选择论文根目录即可。"
+        )
         form.addRow("pandoc 路径:", self.pandoc_row)
         form.addRow(self.crossref_enabled)
         form.addRow("crossref 路径:", self.crossref_row)
         form.addRow("crossref 语言 YAML:", self.crossref_yaml_row)
+        form.addRow("相对路径基准:", self.resource_root_row)
         form_root.addWidget(engine)
 
         # --- 参考文献与引用 ---
@@ -248,6 +268,7 @@ class SettingsDialog(QDialog):
         self.crossref_enabled.setChecked(bool(values.get("crossref_enabled", True)))
         self.crossref_row.set_value(values.get("crossref_exe", ""))
         self.crossref_yaml_row.set_value(values.get("crossref_yaml", ""))
+        self.resource_root_row.set_value(values.get("resource_root", ""))
         self.bib_row.set_value(values.get("bib_paths", ""))
         self.root_file_row.set_value(values.get("root_file", ""))
         self.citation_format.setText(
@@ -290,6 +311,7 @@ class SettingsDialog(QDialog):
             "equation_right_align": self.equation_right_align.isChecked(),
             "crossref_subfig_grid": self.subfig_grid.isChecked(),
             "bib_paths": self.bib_row.value(),
+            "resource_root": self.resource_root_row.value(),
             "root_file": self.root_file_row.value(),
             "citation_format": self.citation_format.text().strip(),
             "crossref_mode": self.crossref_mode.currentData(),
@@ -315,6 +337,11 @@ class SettingsDialog(QDialog):
             checks.append(("pandoc-crossref", values["crossref_exe"]))
         if values["crossref_yaml"]:
             checks.append(("交叉引用语言文件", values["crossref_yaml"]))
+        if values["resource_root"] and not os.path.isdir(values["resource_root"]):
+            QMessageBox.warning(
+                self, "路径无效", "相对路径基准文件夹不存在:\n" + values["resource_root"]
+            )
+            return
         if values["root_file"]:
             checks.append(("根文档", values["root_file"]))
         if values["csl_mode"] == app_settings.CSL_CUSTOM and values["csl_path"]:

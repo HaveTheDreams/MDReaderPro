@@ -28,6 +28,7 @@ DEFAULTS = {
     "equation_right_align": True,
     "crossref_subfig_grid": True,
     "bib_paths": "",
+    "resource_root": "",
     "citation_format": "author, title, journal, container-title, publisher, booktitle, year",
     "root_file": "",
     "crossref_mode": "full",
@@ -145,7 +146,7 @@ def render_fingerprint(settings):
         "pandoc_exe", "crossref_enabled", "crossref_exe", "crossref_yaml",
         "crossref_chapters", "crossref_chapters_depth", "crossref_auto_eqn_labels",
         "equation_right_align", "crossref_subfig_grid", "bib_paths",
-        "csl_mode", "csl_path", "citation_jump_enabled", "theme",
+        "resource_root", "csl_mode", "csl_path", "citation_jump_enabled", "theme",
     )
     blob = json.dumps(
         {"revision": RENDER_REVISION, **{k: settings.get(k) for k in keys}},

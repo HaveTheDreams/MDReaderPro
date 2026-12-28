@@ -104,6 +104,31 @@ def _crossref_yaml_arg(settings):
     return ["-M", "crossrefYaml=" + resolved], None
 
 
+def _resource_dirs(md_dir, settings):
+    """Folders searched for relative paths, most specific configured root first.
+
+    'resource_root' lets chapter files kept in a subfolder (e.g. chapters/)
+    keep referencing assets/bibliography relative to the thesis root.
+    """
+    dirs = []
+    root = ((settings or {}).get("resource_root") or "").strip()
+    if root:
+        root = os.path.abspath(os.path.expanduser(root))
+        if os.path.isdir(root):
+            dirs.append(root)
+    if md_dir:
+        md_dir = os.path.abspath(md_dir)
+        if md_dir not in dirs:
+            dirs.append(md_dir)
+    return dirs
+
+
+def _resource_base(md_dir, settings):
+    """Working directory for pandoc (configured root, else the file's folder)."""
+    dirs = _resource_dirs(md_dir, settings)
+    return dirs[0] if dirs else md_dir
+
+
 def _build_args(md_input, yaml_text, md_dir, settings):
     cmd = [app_settings.resolve_pandoc(settings), md_input]
 
@@ -128,7 +153,7 @@ def _build_args(md_input, yaml_text, md_dir, settings):
         if csl:
             cmd += ["--csl", csl]
 
-    search_dirs = [md_dir]
+    search_dirs = _resource_dirs(md_dir, settings) or ([md_dir] if md_dir else [])
     assets_dir = os.path.join(paths.app_dir(), "assets")
     if os.path.isdir(assets_dir) and assets_dir not in search_dirs:
         search_dirs.append(assets_dir)
@@ -148,7 +173,7 @@ def _base_args(md_path, settings=None):
     cmd, err = _build_args(
         os.path.abspath(md_path), _front_matter(md_path), md_dir, settings
     )
-    return cmd, md_dir, err
+    return cmd, _resource_base(md_dir, settings), err
 
 
 def _html_output_args(out_html):
@@ -185,14 +210,14 @@ def render_html(md_path, settings=None):
     if os.path.isfile(out_html):
         return out_html, None
 
-    cmd, md_dir, err = _base_args(md_path, settings)
+    cmd, base_dir, err = _base_args(md_path, settings)
     if err:
         return None, err
     cmd += _html_output_args(out_html)
-    result = _run(cmd, md_dir)
+    result = _run(cmd, base_dir)
     if result.returncode != 0:
         return None, "Pandoc 渲染失败:\n" + (result.stderr.strip() or "未知错误")
-    _postprocess_html(out_html, settings, md_dir)
+    _postprocess_html(out_html, settings, _resource_dirs(os.path.dirname(md_path), settings))
     return out_html, None
 
 
@@ -210,10 +235,10 @@ def render_text(text, source_path, settings=None):
         return None, err
     out_html = os.path.join(_cache_dir(), "live-preview.html")
     cmd += _html_output_args(out_html)
-    result = _run(cmd, md_dir, input_text=text)
+    result = _run(cmd, _resource_base(md_dir, settings), input_text=text)
     if result.returncode != 0:
         return None, "Pandoc 渲染失败:\n" + (result.stderr.strip() or "未知错误")
-    _postprocess_html(out_html, settings, md_dir)
+    _postprocess_html(out_html, settings, _resource_dirs(md_dir, settings))
     return out_html, None
 
 
@@ -581,7 +606,7 @@ def export_docx(md_path, output_path=None, settings=None):
     output_path = os.path.abspath(output_path)
     os.makedirs(os.path.dirname(output_path), exist_ok=True)
     settings = settings if settings is not None else app_settings.load()
-    cmd, md_dir, err = _base_args(md_path, settings)
+    cmd, base_dir, err = _base_args(md_path, settings)
     if err:
         return None, err
 
@@ -600,7 +625,7 @@ def export_docx(md_path, output_path=None, settings=None):
         cmd += ["-M", "link-citations=true"]
 
     cmd += ["-o", output_path]
-    result = _run(cmd, md_dir)
+    result = _run(cmd, base_dir)
     if result.returncode != 0:
         return None, "Pandoc 导出 Word 失败:\n" + (result.stderr.strip() or "未知错误")
     _fix_docx_layout(output_path)
